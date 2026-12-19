@@ -1,0 +1,164 @@
+/* PR Bot PC : regles pures (portees de Rules.java de TurboBot 1.10.37, PR.SOCIAL + Instagram).
+ * Aucune dependance : fonctionne dans Node (tests) et dans le navigateur (renderer). */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.PRRules = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /** Normalisation identique a Rules.norm : minuscules, apostrophes droites, espaces simples. */
+  function norm(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\u00a0\u202f\u2009\u200b]/g, ' ')
+      .replace(/[\u2018\u2019\u02bc\u2032]/g, "'")
+      .replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  // ---- Fenetre de tache PR.SOCIAL ----
+  function isStart(t) {
+    if (t.length > 30) return false;
+    if (t.startsWith('commencer')) return true;
+    return (t.startsWith('début') && !t.startsWith('débuté') && t.includes('·')) ||
+      (t.startsWith('debut') && !t.startsWith('debute') && t.includes('·')) ||
+      t.startsWith('start ·') || t === 'start' || t === 'start task';
+  }
+  function isRecheck(t) { return t === 'revérifier' || t === 'reverifier' || t === 're-vérifier' || t === 'vérifier à nouveau' || t === 'verifier a nouveau'; }
+  function isVerify(t) {
+    return ((t.startsWith('vérifier mon') || t.startsWith('verifier mon') || t.startsWith('consultez mon') ||
+      t.startsWith('vérifiez mon') || t.startsWith('check my')) && t.length <= 40) ||
+      t === 'revérifier' || t === 'reverifier' || t === 're-vérifier';
+  }
+  function isWaitBtn(t) { return t.includes(' dans '); }
+  function isNext(t) {
+    if (t.startsWith('tâche suivante') || t.startsWith('tache suivante')) return true;
+    return (t.startsWith('prochaine tâche') || t.startsWith('prochaine tache')) && !t.includes(' dans ') && !isWaitBtn(t) && t.length <= 24;
+  }
+  function isContinue(t) { return t === 'continuer' || t === 'continuer \u2192'; }
+  function isPrRunningBanner(t) { return t.startsWith('tâche en cours') || t.startsWith('tache en cours'); }
+  /** « Le lien ne fonctionne pas » : INTERDIT, jamais touche. */
+  function isBrokenLink(t) { return t.startsWith('le lien ne marche pas') || t.startsWith('le lien ne fonctionne pas'); }
+  function isCancelTask(t) {
+    if (t.endsWith('?') || t.length > 40) return false;
+    return t.startsWith('annuler la tâche') || t.startsWith('annuler la tache') || t.startsWith('annuler cette tâche') || t.startsWith('annuler cette tache') ||
+      t === 'annuler tâche' || t === 'annuler tache' || t.startsWith('cancel task') || t.startsWith('cancel the task') || t.startsWith('cancel this task');
+  }
+  function isConfirmCancel(t) { return t.startsWith("oui, l'annuler") || (t.startsWith('oui') && t.includes('annul') && t.length <= 40); }
+  function isKeep(t) { return t.startsWith('garder la tâche') || t.startsWith('garder la tache'); }
+  function isTooFast(t) { return t.startsWith('un peu trop vite'); }
+  function isVerifyBusy(t) { return t.includes('service de vérification est occupé') || t.includes('service de verification est occupe') || t.includes('réessayer dans un instant'); }
+  function isNoTasks(t) {
+    return t.startsWith('aucune tâche pour le moment') || t.startsWith('aucune tache pour le moment') || t.startsWith('repasse vers') || t.startsWith('aucune tâche disponible');
+  }
+  function isHaveTaken(t) { return t.startsWith('vous avez déjà pris cette tâche') || t.startsWith('vous avez deja pris cette tache'); }
+  function isOpenMyTasks(t) { return t.startsWith('ouvrir') && (t.includes('mes tâches') || t.includes('mes taches')); }
+  function isOtherRunning(t) { return t.startsWith('vous avez une autre tâche en cours') || t.startsWith('vous avez une autre tache en cours'); }
+  function isOpenOther(t) { return t.startsWith("ouvrir l'autre tâche") || t.startsWith("ouvrir l'autre tache"); }
+  function isNoCaptureNeeded(t) { return t.includes('aucune capture') && t.includes('cessaire'); }
+  function isProofAdd(t) { return t.includes('ajouter une capture') || t.includes('ajoutez une capture'); }
+  function isPageInfo(t) { return /^\d+\s*[\u2013\u2014-]\s*\d+\s+sur\s+\d+.*/.test(t); }
+  function isStartedBadge(t) { return t === 'en cours' || t === 'in progress' || t === 'commencée' || t === 'commencee'; }
+  function isEndOfList(t) { return t.startsWith('fin de la liste'); }
+  function isHistoryMarker(t) {
+    return t === 'approuvées' || t === 'refusées' || t.startsWith('gagné :') || t.startsWith('gagné:') || t === '7 derniers jours' ||
+      t === '30 derniers jours' || t === 'payée' || t === 'rejetée' || t === 'toutes les tâches' || t === 'depuis le début';
+  }
+  function isTasksTab(t) { return t === 'tâches' || t === 'taches'; }
+  function isLinkText(t) { return t.length <= 80 && (t.includes('instagram.com/') || t.includes('tiktok.com/')); }
+
+  /** 1 = abonnement, 2 = like, 3 = commentaire, 0 = inconnu (texte d'une carte de la fenetre). */
+  function kindOf(t) {
+    if (t.includes('abonne-toi') || t.includes('confirme ton abonnement') || t.includes('mon abonnement') || t.includes('confirmez votre abonnement') ||
+      t.includes('suivez-le') || t.includes('abonnez-vous')) return 1;
+    if (t.includes('like-la') || t.includes('confirme ton like') || t.includes('mon like') || t.includes('aimez-la') ||
+      t.includes("confirmez votre j'aime") || t.includes("mon j'aime")) return 2;
+    if (t.includes('ton propre commentaire') || t.includes('copiez le commentaire') || t.includes('collez le commentaire')) return 3;
+    return 0;
+  }
+
+  // ---- Liste ----
+  /** Decoupe « Abonnement sur Instagram [@handle] » : {kind, net, rest} ou null. */
+  var TITLE_RE = /^(abonnement|j'aime|commentaire|partage|vues?|visite|suivez|abonnez|aimez|like|follow|subscription|comment)(?:\s+[a-z\u00e0-\u00ff']+){0,2}?\s+(?:sur|on)\s+(tik tok|[a-z0-9.+_-]+)(.*)$/;
+  function splitTitle(t) {
+    var m = TITLE_RE.exec(t);
+    return m ? { word: m[1], net: m[2].replace(' ', ''), rest: m[3].trim() } : null;
+  }
+  /** Titre d'une ligne / d'une fenetre (« Abonnement sur Instagram », eventuellement suivi de « @handle ») ; PAS une ligne composite (places, prix). */
+  function isTaskTitle(t) {
+    if (t.length > 60) return false;
+    var m = splitTitle(t);
+    return !!m && (m.rest === '' || /^@[a-z0-9_.]+$/.test(m.rest));
+  }
+  function titleNet(t) { var m = splitTitle(t); return m ? m.net : ''; }
+  function titleKind(t) {
+    if (t.startsWith('abonnement') || t.startsWith('suivez') || t.startsWith('abonnez') || t.startsWith('follow') || t.startsWith('subscription')) return 1;
+    if (t.startsWith("j'aime") || t.startsWith('aimez') || t.startsWith('like')) return 2;
+    if (t.startsWith('commentaire') || t.startsWith('comment')) return 3;
+    return 0;
+  }
+  function isPrPlaces(t) {
+    return /places\s*:\s*\d/.test(t) || /\d[\s\u00a0\u202f]*restants?(?!e)/.test(t) || /\d[\s\u00a0\u202f]*(left|remaining)/.test(t);
+  }
+  function prHandleOf(t) {
+    if (!t || t.length < 2 || t[0] !== '@') return '';
+    let i = 1;
+    while (i < t.length && i <= 30 && /[a-z0-9_.]/.test(t[i])) i++;
+    let h = t.substring(1, i);
+    while (h.endsWith('.')) h = h.substring(0, h.length - 1);
+    return h;
+  }
+  function rewardOf(t) {
+    const m = /^\+?\s*[$€]\s*(\d+(?:[.,]\d+)?)$/.exec(t) || /^\+?(\d+(?:[.,]\d+)?)\s*[$€]$/.exec(t);
+    return m ? parseFloat(m[1].replace(',', '.')) : -1;
+  }
+  function isPrListHead(t) {
+    return t.includes('tâches \u00b7') || t.includes('taches \u00b7') || t === 'tri' || t === 'type' || t === 'les mieux payées' || t.startsWith('tri ') || t.startsWith('type ');
+  }
+  function isPrMarker(t) {
+    return isTaskTitle(t) || isNext(t) || isVerify(t) || isStart(t) || isPrRunningBanner(t) || isPrListHead(t) ||
+      t === 'portefeuille' || t === 'mes tâches' || t === 'récompense' || t === 'places restantes' || t.startsWith('nous vérifions nous-mêmes') ||
+      t.startsWith('en vérification') || t.startsWith('ouvrez le profil') || t.startsWith('confirmez votre') || isBrokenLink(t) || isCancelTask(t);
+  }
+
+  // ---- Instagram (web) ----
+  function isFollowBtn(t) {
+    return t === 'suivre' || t === 'follow' || t === 'suivre en retour' || t === 'follow back' || t === "s'abonner" ||
+      t === 'seguir' || t === 'seguir también' || t === 'seguir de volta' || t === 'segui' || t === 'folgen' || t === 'zurückfolgen';
+  }
+  function isSubscribeWord(t) { return t === "s'abonner"; }
+  function isFollowedText(t) {
+    return t === 'suivi(e)' || t === 'suivi' || t === 'abonné(e)' || t === 'abonné' || t === 'following' || t === 'demande envoyée' || t === 'demandé' ||
+      t === 'demandé(e)' || t === 'requested' || t === 'siguiendo' || t === 'seguindo' || t === 'gefolgt' || t === 'abonniert' || t === 'angefragt';
+  }
+  function isLikeBtn(t) {
+    if (!t || t.length > 22) return false;
+    if (t.includes("n'aime plus") || t.includes('unlike') || t.includes('aimé') || t.includes('déjà') || t.includes('already') || t === 'liked') return false;
+    return t === "j'aime" || t === 'like' || t === 'aimer' || t === 'me gusta' || t === 'curtir' || t === 'gefällt mir' || t === 'mi piace' || t.startsWith("j'aime ") || t.startsWith('like ');
+  }
+  function isLikedIg(t) {
+    return t.includes("n'aime plus") || t.includes('unlike') || t.includes("j'aime déjà") || t.includes('déjà aimé') || t.includes('already liked') || t === 'aimé' || t === 'liked';
+  }
+  function isLoginMarker(t) {
+    return t.startsWith('connectez-vous') || t === 'se connecter' || t === 'log in' || t === 'mot de passe' || t === 'password' ||
+      t.startsWith('connexion avec facebook') || t.startsWith('log in with facebook') || t.startsWith("numéro de mobile, nom d'utilisateur");
+  }
+  function isActionBlocked(t) {
+    return t.includes('action bloquée') || t.includes('action blocked') || t.includes('réessayer plus tard') || t.includes('try again later') ||
+      t.includes('nous limitons certaines activit') || t.includes('we restrict certain activity') || t.includes('temporarily blocked') || t.includes('bloqué temporairement');
+  }
+  function isUnavailable(t) {
+    return t.includes("cette page n'est pas disponible") || t.includes("page isn't available") || t.includes('utilisateur introuvable') ||
+      t.includes('user not found') || t.includes('le lien sur lequel vous avez cliqué') || t.includes('compte introuvable') || t.includes("couldn't find this account");
+  }
+  /** Page / fenetre d'ABONNEMENT PAYANT d'Instagram (ouverte par erreur) : jamais prise. */
+  function isIgSubPage(t) {
+    return t.startsWith('abonnement à ') || t.startsWith('abonnement a ') || t.includes('essai gratuit pendant') || t === 'contenu exclusif' ||
+      t.startsWith("avantages d'abonn") || t.startsWith('subscribe to ') || t.includes('free trial for') || t === 'exclusive content' || t.startsWith('subscriber benefits');
+  }
+
+  return {
+    norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
+    isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
+    isHistoryMarker, isTasksTab, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker,
+    isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage
+  };
+});

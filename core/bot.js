@@ -1,0 +1,620 @@
+/* PR Bot PC : le « cerveau ». Meme flux que l'APK TurboBot (PR.SOCIAL + Instagram) :
+ *   TÂCHE (choisir une ligne) -> COMMENCÉ (bouton Commencer, badge « En cours ») -> LIEN (ouvrir Instagram : Suivre / J'aime)
+ *   -> VÉRIFICATION (Vérifier mon… / Revérifier) -> SUIVANTE (Tâche suivante).
+ * Il ne touche pas au DOM directement : il passe par un « adapter » (Electron webview en vrai, Playwright en test). */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./rules.js'));
+  else root.PRBot = factory(root.PRRules);
+})(typeof self !== 'undefined' ? self : this, function (R) {
+  'use strict';
+
+  var PHASES = ['TÂCHE', 'COMMENCÉ', 'LIEN', 'VÉRIFICATION', 'SUIVANTE'];
+
+  function prep(s) { for (var i = 0; i < s.items.length; i++) s.items[i].n = R.norm(s.items[i].t); return s; }
+  function cx(i) { return i.x + i.w / 2; }
+  function cy(i) { return i.y + i.h / 2; }
+  function area(i) { return i.w * i.h; }
+
+  /** Meilleur element correspondant : visible avant tout, cliquable ensuite, le plus grand enfin. Jamais un element recouvert. */
+  function pick(list, pred) {
+    var m = list.filter(function (i) { return !i.cov && pred(i.n); });
+    if (!m.length) return null;
+    m.sort(function (a, b) { return ((b.on ? 1 : 0) - (a.on ? 1 : 0)) || ((b.clk ? 1 : 0) - (a.clk ? 1 : 0)) || (area(b) - area(a)); });
+    return m[0];
+  }
+
+  /** Lit la page PR.SOCIAL : phase, fenetre / panneau de la tache, lignes de la liste, pagination, zones de defilement. */
+  function analyzePr(s) {
+    var items = s.items.filter(function (i) { return !i.cov; });
+    var on = items.filter(function (i) { return i.on; });
+    var A = { s: s, items: items, on: on };
+    A.start = pick(items, R.isStart);
+    A.verify = pick(items, R.isVerify);
+    A.recheck = pick(items, R.isRecheck);
+    A.next = pick(items, R.isNext);
+    A.cancel = pick(items, R.isCancelTask);
+    A.confirmCancel = pick(on, R.isConfirmCancel);
+    A.keep = pick(on, R.isKeep);
+    A.cont = pick(on, R.isContinue);
+    A.banner = pick(on, R.isPrRunningBanner);
+    A.openOther = pick(on, R.isOpenOther);
+    A.broken = pick(items, R.isBrokenLink);                  // JAMAIS touche : repere seulement
+    A.tooFast = on.some(function (i) { return R.isTooFast(i.n); });
+    A.busy = on.some(function (i) { return R.isVerifyBusy(i.n); });
+    A.noTasks = on.some(function (i) { return R.isNoTasks(i.n); });
+    A.endOfList = on.some(function (i) { return R.isEndOfList(i.n); });
+    A.haveTaken = on.some(function (i) { return R.isHaveTaken(i.n); });
+    A.otherRunning = on.some(function (i) { return R.isOtherRunning(i.n); });
+    A.inVerification = on.some(function (i) { return i.n.startsWith('en vérification') || i.n.startsWith('en verification') || i.n.startsWith('vérification en cours'); });
+    A.login = /\/(login|signin|connexion)/.test(s.url) || on.filter(function (i) { return R.isLoginMarker(i.n); }).length >= 2;
+    A.startWait = !!A.start && (A.start.n.indexOf(' dans ') >= 0);
+    A.verifyWait = !!A.verify && (A.verify.dis || A.verify.n.indexOf(' dans ') >= 0);
+
+    // ---- panneau / fenetre de la tache (ancre = bouton Commencer / Vérifier / Tâche suivante) ----
+    var anchor = A.verify || A.recheck || A.next || A.start;
+    A.anchor = anchor;
+    A.panel = null;
+    var inPanel = function () { return false; };
+    if (anchor) {
+      var ax = cx(anchor), half = Math.max(anchor.w / 2 + 30, 160);
+      inPanel = function (i) {
+        if (Math.abs(cx(i) - ax) > half) return false;
+        if (anchor.sc !== 0 && i.sc === anchor.sc) return true;
+        return i.on && i.y >= anchor.y - 1200 && i.y <= anchor.y + anchor.h + 420;
+      };
+      var pItems = items.filter(inPanel);
+      var title = null;
+      pItems.forEach(function (i) {
+        if (!R.isTaskTitle(i.n)) return;
+        if (!title) { title = i; return; }
+        var ia = i.y <= anchor.y, ta = title.y <= anchor.y;
+        if (ia && (!ta || i.y > title.y)) title = i;
+      });
+      var tkind = title ? R.titleKind(title.n) : 0, ckind = 0, handle = '', noCap = false, proofAdd = false;
+      pItems.forEach(function (i) {
+        var k = R.kindOf(i.n);
+        if (k && !ckind) ckind = k;
+        if (k === 3) ckind = 3;
+        if (!handle && i.on) { var h = R.prHandleOf(i.n); if (h && i.n.length <= 48) handle = h; }
+        if (R.isNoCaptureNeeded(i.n)) noCap = true;
+        if (R.isProofAdd(i.n)) proofAdd = true;
+      });
+      if (!handle && title) { var mh = /@([a-z0-9_.]+)/.exec(title.n); if (mh) handle = mh[1]; }
+      var kind = tkind || ckind;
+      var conflict = !!(tkind && ckind && tkind !== ckind);
+      var net = title ? R.titleNet(title.n) : '';
+      if (!net) { var ln = pItems.filter(function (i) { return R.isLinkText(i.n); })[0]; if (ln && ln.n.indexOf('instagram.com') >= 0) net = 'instagram'; }
+      var link = pick(pItems, R.isLinkText);
+      A.panel = {
+        title: title ? title.n : '', kind: kind, net: net, handle: handle, noCap: noCap,
+        needsProof: proofAdd && !noCap, conflict: conflict, link: link, items: pItems,
+        key: net + '|' + kind + '|' + handle
+      };
+      A.panel.started = pItems.some(function (i) { return i.on && R.isStartedBadge(i.n); });
+      var copy = pItems.filter(function (i) { return i.al && (i.n.indexOf('copier') >= 0 || i.n.indexOf('copy') >= 0); })[0];
+      A.panel.copy = copy || null;
+    }
+
+    // ---- lignes de la liste (hors panneau) ----
+    var colRight = anchor ? anchor.x - 8 : s.w;
+    var titles = on.filter(function (i) { return R.isTaskTitle(i.n) && !inPanel(i) && cx(i) <= colRight; })
+      .sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+    A.coveredTitles = s.items.filter(function (i) { return i.cov && R.isTaskTitle(i.n); }).length;
+    A.rows = titles.map(function (t, idx) {
+      var nextY = idx + 1 < titles.length ? titles[idx + 1].y : t.y + 170;
+      var rowItems = on.filter(function (i) { return i !== t && i.y >= t.y - 6 && i.y < nextY - 2 && i.x >= t.x - 60 && cx(i) <= colRight; });
+      var txt = [t.n].concat(rowItems.map(function (i) { return i.n; })).join(' | ');
+      var mh = /@([a-z0-9_.]+)/.exec(txt), mp = /places\s*:\s*(\d+)/.exec(txt) || /(\d+)\s*restants?/.exec(txt);
+      var reward = -1;
+      rowItems.forEach(function (i) { var r = R.rewardOf(i.n); if (r >= 0 && reward < 0) reward = r; });
+      var net = R.titleNet(t.n), kind = R.titleKind(t.n), handle = mh ? mh[1] : '';
+      return { item: t, net: net, kind: kind, handle: handle, places: mp ? parseInt(mp[1], 10) : -1, reward: reward, key: net + '|' + kind + '|' + handle + (handle ? '' : '|' + t.y) };
+    });
+
+    // ---- pagination « 81–87 sur 87 » ----
+    A.pager = null;
+    var pi = pick(on, R.isPageInfo);
+    if (pi) {
+      var m = /(\d+)\s*[\u2013\u2014-]\s*(\d+)\s+sur\s+(\d+)/.exec(pi.n);
+      var near = on.filter(function (i) { return i !== pi && Math.abs(cy(i) - cy(pi)) <= 34 && (i.clk || i.al || i.tag === 'button' || i.tag === 'svg'); });
+      var nx = near.filter(function (i) { return cx(i) > cx(pi); }).sort(function (a, b) { return cx(b) - cx(a); })[0] || null;
+      var pv = near.filter(function (i) { return cx(i) < cx(pi); }).sort(function (a, b) { return cx(a) - cx(b); })[0] || null;
+      A.pager = { info: pi, next: nx, prev: pv, last: m ? (+m[2] >= +m[3]) : false, first: m ? (+m[1] <= 1) : false };
+    }
+    A.modal = (s.dialogs && s.dialogs.length > 0) || A.coveredTitles > 0;
+    A.known = !!(anchor || A.rows.length || A.banner || A.cont || A.noTasks || A.pager || A.endOfList);
+    return A;
+  }
+
+  function Bot(adapter, opts) {
+    this.a = adapter;
+    this.o = Object.assign({
+      follow: true, like: true, speed: 1, maxTasks: 0, prUrl: 'https://pr.social/tasks', prHost: 'pr.social', igHost: 'instagram.com',
+      verifyRetries: 4, igTimeout: 30000, rnd: Math.random, onUpdate: null
+    }, opts || {});
+    this.running = false; this.paused = false;
+    this.stats = { done: 0, cancelled: 0, skipped: 0, errors: 0, passes: 0 };
+    this.stage = 'pr'; this.phase = 0; this.status = 'Prêt';
+    this.task = null; this.ig = null; this.skip = new Set(); this.clicks = {};
+    this.journal = []; this.errRun = 0; this.unknownTicks = 0; this.gotoAt = 0; this.blank = 0;
+    this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false; this.lastRow = null; this.modalCloses = 0;
+    this.sigSame = 0; this.lastSig = '';
+  }
+  var P = Bot.prototype;
+
+  P.now = function () { return this.a.now ? this.a.now() : Date.now(); };
+  P.log = function (m) {
+    var d = new Date(this.now()), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    this.journal.push(p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '  ' + m);
+    if (this.journal.length > 400) this.journal.shift();
+    this.emit();
+  };
+  P.setStatus = function (s) { if (s !== this.status) { this.status = s; this.emit(); } };
+  P.setPhase = function (i) { if (i !== this.phase) { this.phase = i; this.emit(); } };
+  P.emit = function () {
+    if (this.o.onUpdate) {
+      try { this.o.onUpdate(this.state()); } catch (e) { /* ignore */ }
+    }
+  };
+  P.state = function () {
+    return { running: this.running, paused: this.paused, stage: this.stage, phase: this.phase, phases: PHASES, status: this.status, stats: this.stats,
+      task: this.task ? { kind: this.task.kind, handle: this.task.handle, net: this.task.net } : null, journal: this.journal.slice(-200) };
+  };
+  P.delay = function (ms) { return Math.max(30, Math.round(ms * this.o.speed * (0.85 + this.o.rnd() * 0.3))); };
+  P.sleep = async function (ms) {
+    var left = ms;
+    while (left > 0 && this.running) { var d = Math.min(left, 250); await this.a.sleep(d); left -= d; }
+  };
+  P.stop = function (why) { this.running = false; if (why) { this.setStatus(why); this.log('Arrêt : ' + why); } this.emit(); };
+  P.pause = function () { this.paused = true; this.setStatus('En pause'); };
+  P.resume = function () { this.paused = false; this.setStatus('Reprise…'); };
+  P.isPr = function (u) { return String(u).indexOf(this.o.prHost) >= 0; };
+  P.isIg = function (u) { return String(u).indexOf(this.o.igHost) >= 0; };
+
+  P.run = async function () {
+    this.running = true; this.log('Démarrage du bot PR.SOCIAL');
+    await this.a.show('pr');
+    while (this.running) {
+      if (this.paused) { await this.a.sleep(300); continue; }
+      var d = 600;
+      try { d = await this.tick(); this.errRun = 0; }
+      catch (e) {
+        this.stats.errors++; this.errRun++; this.log('Erreur : ' + (e && e.message ? e.message : e));
+        d = 1500;
+        if (this.errRun > 10) { this.stop('Trop d’erreurs consécutives'); break; }
+      }
+      if (!this.running) break;
+      await this.sleep(this.delay(d || 500));
+    }
+    this.emit();
+  };
+
+  P.tick = async function () {
+    var urls = this.a.takeNewWindows ? await this.a.takeNewWindows() : [];
+    for (var i = 0; i < urls.length; i++) { (this.newUrls = this.newUrls || []).push(urls[i]); }
+    if (this.o.maxTasks > 0 && this.stats.done >= this.o.maxTasks && !this.task) { this.stop('Objectif atteint : ' + this.stats.done + ' tâche(s)'); return 0; }
+    return this.stage === 'ig' ? this.tickIg() : this.tickPr();
+  };
+
+  // ------------------------------------------------------------ clics et defilement
+  P.click = async function (tab, it, why) {
+    var x = Math.round(it.x + it.w / 2), y = Math.round(it.y + it.h / 2), t = this.now();
+    var key = tab + '|' + it.n + '|' + Math.round(x / 12) + '|' + Math.round(y / 12);
+    var c = this.clicks[key];
+    if (!c || t - c.at > 12000) c = { n: 0, at: t };
+    c.n++; c.at = t; this.clicks[key] = c;
+    if (why) this.log(why);
+    if (c.n % 2 === 0 && this.a.clickSynth) await this.a.clickSynth(tab, x, y);   // 2e appui sur la meme cible : clic « synthetique »
+    else await this.a.click(tab, x, y);
+    return c.n;
+  };
+  /** Appuie sur l'element ; s'il est hors de la zone visible, fait defiler sa zone vers lui (retourne 'scrolled'). */
+  P.press = async function (tab, it, s, why) {
+    if (!it || it.cov) return 'none';
+    if (it.on) { await this.click(tab, it, why); return 'clicked'; }
+    var sc = s.scrollers.filter(function (z) { return z.id === it.sc; })[0] || s.scrollers[0];
+    var dy = (it.y < sc.y ? -1 : 1) * Math.max(120, Math.round(sc.h * 0.7));
+    var r = await this.a.scroll(tab, sc.id, dy);
+    this.setStatus('Je fais défiler pour trouver « ' + it.t.slice(0, 28) + ' »');
+    return r && r.after !== r.before ? 'scrolled' : 'stuck';
+  };
+
+  // ------------------------------------------------------------ PR.SOCIAL
+  P.judge = function (p) {
+    var o = this.o;
+    if (!p) return 'fenêtre illisible';
+    if (p.haveTaken) return 'tâche déjà prise';
+    if (p.conflict) return 'type ambigu';
+    if (p.net !== 'instagram') return 'réseau non géré (' + (p.net || '?') + ')';
+    if (p.kind === 3) return 'commentaire (non géré)';
+    if (p.kind === 1 && !o.follow) return 'abonnement désactivé';
+    if (p.kind === 2 && !o.like) return "J'aime désactivé";
+    if (p.kind !== 1 && p.kind !== 2) return 'type inconnu';
+    if (p.needsProof) return 'capture d’écran demandée (non géré)';
+    return '';
+  };
+  P.rowOk = function (r) {
+    if (r.net !== 'instagram' || this.skip.has(r.key) || r.places === 0) return false;
+    return (r.kind === 1 && this.o.follow) || (r.kind === 2 && this.o.like);
+  };
+  P.newTask = function (p) {
+    return { kind: p.kind, net: p.net, handle: p.handle, key: p.key, startedAt: this.now(), started: false, igDone: false, abort: '', cancelling: false,
+      verifyClicks: 0, rechecks: 0, lastVerifyAt: 0, verifyClicked: false, counted: false, linkTries: 0 };
+  };
+
+  P.tickPr = async function () {
+    var now = this.now();
+    var s = prep(await this.a.snap('pr'));
+    if (!this.isPr(s.url)) {                                   // la fenetre PR.SOCIAL a navigue ailleurs
+      if (now - this.gotoAt > 8000) { this.gotoAt = now; this.log('Retour sur PR.SOCIAL'); await this.a.goto('pr', this.o.prUrl); }
+      return 1500;
+    }
+    var A = analyzePr(s);
+    this.A = A;
+    if (A.login) { this.setStatus('Connectez-vous à PR.SOCIAL (onglet PR.SOCIAL), le bot attend…'); return 2500; }
+    if (s.items.length < 3 && !A.known) {
+      this.blank++;
+      this.setStatus('Page vide, j’attends le chargement…');
+      if (this.blank === 6 || this.blank === 12) { this.log('Page vide : rechargement'); await this.a.reload('pr'); }
+      if (this.blank > 18) { this.blank = 0; await this.a.goto('pr', this.o.prUrl); }
+      return 1200;
+    }
+    this.blank = 0;
+    // surveillance : ecran identique trop longtemps (hors attentes voulues)
+    var sig = s.items.filter(function (i) { return i.on; }).map(function (i) { return i.t; }).join('|').slice(0, 600);
+    this.sigSame = sig === this.lastSig ? this.sigSame + 1 : 0; this.lastSig = sig;
+    if (this.sigSame > 90) { this.sigSame = 0; this.log('Écran figé : rechargement de PR.SOCIAL'); await this.a.reload('pr'); this.task = this.task && this.task.started ? this.task : null; return 2000; }
+
+    if (A.tooFast) { this.setStatus('PR.SOCIAL : « un peu trop vite », j’attends…'); return 7000; }
+
+    // dialogue d'annulation
+    if (A.confirmCancel) {
+      if (this.task && this.task.cancelling) { await this.click('pr', A.confirmCancel, 'Annulation confirmée'); this.cancelDone(); return 1500; }
+      if (A.keep) { await this.click('pr', A.keep, 'Annulation non voulue : « Garder la tâche »'); return 1000; }
+    }
+
+    // ---------------- fenetre de tache : « Vérifier » / « Revérifier »
+    if (A.verify || A.recheck) return this.stepVerify(A, s, now);
+
+    // ---------------- tache verifiee : « Tâche suivante »
+    if (A.next) {
+      this.setPhase(4);
+      if (this.task && this.task.verifyClicked && !this.task.counted) {
+        this.task.counted = true; this.stats.done++;
+        this.log('✔ Tâche envoyée en vérification (' + this.stats.done + ')' + (this.task.handle ? ' @' + this.task.handle : ''));
+      }
+      this.setStatus('Tâche suivante…');
+      this.task = null; this.ig = null;
+      var r = await this.press('pr', A.next, s, '« Tâche suivante »');
+      return r === 'scrolled' ? 500 : 1500;
+    }
+
+    // verification en attente : le bouton a disparu mais la tache n'est pas encore comptee
+    if (this.task && this.task.verifyClicked && !this.task.counted && !A.start) {
+      if (A.inVerification || now - this.task.lastVerifyAt < 25000) { this.setStatus('Vérification en cours, j’attends…'); return 1500; }
+      this.task.counted = true; this.stats.done++; this.log('✔ Tâche envoyée (sans bouton « suivante », ' + this.stats.done + ')'); this.task = null;
+    }
+
+    // ---------------- tache en cours (bandeau « Continuer »)
+    if (A.openOther) { await this.click('pr', A.openOther, 'Une autre tâche est en cours : je l’ouvre'); return 1500; }
+    if (A.cont) { this.setStatus('Tâche en cours : « Continuer »'); await this.click('pr', A.cont, 'Tâche en cours : « Continuer »'); return 1500; }
+
+    // ---------------- fenetre de tache : « Commencer »
+    if (A.start) {
+      var why = this.judge(A.panel);
+      if (!why) {
+        if (A.startWait || A.start.dis) { this.setStatus('Bouton Commencer en attente…'); return 2000; }
+        this.setPhase(1);
+        var p = A.panel;
+        var res = await this.press('pr', A.start, s, '« Commencer » : ' + (p.kind === 1 ? 'abonnement' : "J'aime") + ' Instagram' + (p.handle ? ' @' + p.handle : ''));
+        if (res === 'clicked') {
+          this.task = this.newTask(p); this.task.started = true; this.newUrls = [];
+          this.setStatus('Tâche commencée, j’ouvre le lien…');
+        }
+        return 1800;
+      }
+      // fenetre inutilisable : on la saute
+      var key = A.panel ? A.panel.key : '';
+      if (!key || !this.skip.has(key)) {                         // une seule fois par fenetre (sinon le compteur monte a chaque lecture)
+        if (key) this.skip.add(key);
+        this.stats.skipped++;
+        this.log('Ignorée : ' + why + (A.panel && A.panel.handle ? ' (@' + A.panel.handle + ')' : ''));
+      }
+      if (A.modal) return this.closeSheet(A, s);
+      // mise en page large : le panneau reste ouvert, on choisit une autre ligne
+    }
+    this.setPhase(0);
+    return this.stepList(A, s, now);
+  };
+
+  P.closeSheet = async function (A, s) {
+    this.modalCloses++;
+    if (this.modalCloses > 6) { this.modalCloses = 0; this.log('Fenêtre impossible à fermer : rechargement'); await this.a.reload('pr'); return 2000; }
+    if (this.modalCloses % 2 === 1) { await this.a.key('pr', 'Escape'); this.setStatus('Je ferme la fenêtre (Échap)'); }
+    else {
+      var d = s.dialogs && s.dialogs[0];
+      var x = d ? Math.max(6, d.x - 14) : 8, y = d ? Math.round(d.y + 10) : Math.round(s.h / 2);
+      await this.a.click('pr', x, y);
+      this.setStatus('Je ferme la fenêtre (clic sur le fond)');
+    }
+    return 900;
+  };
+
+  P.stepVerify = async function (A, s, now) {
+    var p = A.panel;
+    if (!this.task) {                                           // tache deja commencee (reprise)
+      this.task = this.newTask(p || { kind: 0, net: '', handle: '', key: '' }); this.task.started = true; this.task.adopted = true;
+      this.log('Tâche en cours reprise' + (p && p.handle ? ' (@' + p.handle + ')' : ''));
+    }
+    var t = this.task;
+    if (t.adopted && !t.judged) {
+      t.judged = true;
+      var w = this.judge(p);
+      if (w) { t.abort = w; this.log('Tâche en cours non gérée : ' + w + ' → annulation'); }
+      else { t.kind = p.kind; t.net = p.net; t.handle = p.handle; }
+    }
+    if (t.cancelling || t.abort) return this.stepCancel(A, s, now);
+    if (!t.igDone) { this.setPhase(2); return this.openLink(A, s, now); }
+    this.setPhase(3);
+    if (A.verifyWait) { this.setStatus('Bouton Vérifier en attente…'); return 2000; }
+    if (now - t.lastVerifyAt < 2600) return 700;
+    var btn = A.recheck || A.verify;
+    if (A.recheck || A.busy) {
+      // « service de vérification occupé » : on revérifie, de plus en plus lentement
+      if (t.rechecks >= this.o.verifyRetries) { t.abort = ''; this.stop('Vérification impossible après ' + t.rechecks + ' essais (service occupé). Réessayez plus tard.'); return 0; }
+      var wait = 6000 + t.rechecks * 5000;
+      if (now - t.lastVerifyAt < wait) { this.setStatus('Service occupé : « Revérifier » dans ' + Math.ceil((wait - (now - t.lastVerifyAt)) / 1000) + ' s'); return 1000; }
+      t.rechecks++;
+    }
+    if (!btn) return 800;
+    var r = await this.press('pr', btn, s, t.rechecks ? '« Revérifier » (essai ' + t.rechecks + ')' : '« Vérifier » ' + (t.kind === 1 ? 'mon abonnement' : "mon J'aime"));
+    if (r === 'clicked') { t.verifyClicked = true; t.verifyClicks++; t.lastVerifyAt = now; this.setStatus('Vérification demandée…'); return 2500; }
+    return 500;
+  };
+
+  /** Ouvre le lien de la tache : clic sur la carte du lien (nouvelle fenetre capturee), sinon href / texte / bouton « copier ». */
+  P.openLink = async function (A, s, now) {
+    var t = this.task, p = A.panel;
+    t.linkTries++;
+    if (t.linkTries > 8) { t.abort = 'lien introuvable'; this.log('Lien introuvable après 8 essais : tâche annulée (jamais « Le lien ne fonctionne pas »)'); return 500; }
+    var link = p && p.link;
+    if (!link) { this.setStatus('Je cherche le lien de la tâche…'); var rr = await this.a.scroll('pr', (A.anchor && A.anchor.sc) || 0, 220); return rr && rr.after !== rr.before ? 500 : 1000; }
+    this.newUrls = [];
+    var url = '';
+    if (link.on) {
+      await this.click('pr', link, 'Lien de la tâche : ouverture');
+      for (var k = 0; k < 12 && !url; k++) {
+        await this.a.sleep(250);
+        var nw = this.a.takeNewWindows ? await this.a.takeNewWindows() : [];
+        for (var j = 0; j < nw.length; j++) this.newUrls.push(nw[j]);
+        if (this.newUrls.length) url = this.newUrls[this.newUrls.length - 1];
+      }
+    } else { var rs = await this.press('pr', link, s); return rs === 'scrolled' ? 500 : 900; }
+    if (!url && link.href && this.isIg(link.href)) url = link.href;
+    if (!url && link.n.indexOf('…') < 0 && link.n.indexOf('...') < 0 && link.n.indexOf('instagram.com/') >= 0) url = 'https://' + link.n.replace(/^https?:\/\//, '').split(' ')[0];
+    if (!url && p.copy && this.a.readClipboard) {
+      await this.click('pr', p.copy, 'Bouton « copier » du lien');
+      await this.a.sleep(400);
+      var cb = await this.a.readClipboard();
+      if (cb && this.isIg(cb)) url = cb.trim();
+    }
+    if (!url && this.a.url) {                                    // la page PR a peut-etre navigue vers Instagram dans le meme onglet
+      var cur = await this.a.url('pr');
+      if (this.isIg(cur)) { url = cur; await this.a.back('pr'); }
+    }
+    if (!url) { this.log('Lien non récupéré (essai ' + t.linkTries + ')'); return 1200; }
+    if (!/^https?:/i.test(url)) url = 'https://' + url.replace(/^\/+/, '');
+    if (!this.isIg(url)) { this.log('Lien hors Instagram ignoré : ' + url.slice(0, 60)); t.abort = 'lien non Instagram'; return 600; }
+    this.ig = { url: url, kind: t.kind, handle: t.handle, since: this.now(), clicked: false, clickAt: 0, retries: 0, lastPos: null, subTrap: false, subBacks: 0, subAt: 0, wasLogin: false, loads: 0 };
+    this.log('Instagram : ' + url.replace(/^https?:\/\//, '').slice(0, 60));
+    this.stage = 'ig';
+    await this.a.goto('ig', url);
+    await this.a.show('ig');
+    this.setStatus('Instagram : ouverture…');
+    return 1200;
+  };
+
+  P.stepCancel = async function (A, s, now) {
+    var t = this.task;
+    if (!t.cancelling) { t.cancelling = true; t.cancelAt = now; this.log('Annulation de la tâche : ' + (t.abort || 'demandée')); }
+    if (A.confirmCancel) { await this.click('pr', A.confirmCancel, 'Annulation confirmée'); this.cancelDone(); return 1500; }
+    if (!A.cancel) { this.setStatus('Je cherche « Annuler la tâche »…'); if (now - t.cancelAt > 20000) { this.log('« Annuler la tâche » introuvable : rechargement'); await this.a.reload('pr'); t.cancelAt = now; } return 900; }
+    var r = await this.press('pr', A.cancel, s, '« Annuler la tâche »');
+    return r === 'clicked' ? 1200 : 600;
+  };
+  P.cancelDone = function () {
+    if (this.task) { this.skip.add(this.task.key); }
+    this.stats.cancelled++; this.task = null; this.ig = null;
+  };
+
+  P.stepList = async function (A, s, now) {
+    this.setPhase(0);
+    if (this.needTop) { this.needTop = false; var sc0 = this.listScroller(A, s); await this.a.scroll('pr', sc0.id, -100000); return 500; }
+    if (A.noTasks && !A.rows.length) {
+      this.setStatus('Aucune tâche pour le moment : j’attends…');
+      if (now - (this.lastIdleReload || 0) > 30000) { this.lastIdleReload = now; this.stats.passes++; await this.a.reload('pr'); }
+      return 4000;
+    }
+    var cand = A.rows.filter(this.rowOk, this)[0];
+    if (cand) {
+      var lr = this.lastRow;
+      if (lr && lr.key === cand.key && now - lr.at < 20000) {
+        lr.n++;
+        if (lr.n >= 3) { this.skip.add(cand.key); this.log('La ligne ne s’ouvre pas : ignorée (' + cand.key + ')'); this.lastRow = null; return 500; }
+      } else this.lastRow = { key: cand.key, at: now, n: 1 };
+      this.setStatus('Je choisis : ' + cand.item.t + (cand.handle ? ' @' + cand.handle : ''));
+      await this.click('pr', cand.item, 'Ligne : ' + cand.item.t + (cand.handle ? ' @' + cand.handle : '') + (cand.reward >= 0 ? ' ($' + cand.reward + ')' : ''));
+      return 1300;
+    }
+    if (!A.known) {
+      this.unknownTicks++;
+      this.setStatus('Page PR.SOCIAL non reconnue…');
+      if (this.unknownTicks === 5) { this.log('Page non reconnue : rechargement'); await this.a.reload('pr'); }
+      if (this.unknownTicks >= 12) { this.unknownTicks = 0; this.log('Page non reconnue : retour à la liste des tâches'); await this.a.goto('pr', this.o.prUrl); }
+      return 1500;
+    }
+    this.unknownTicks = 0;
+    return this.explore(A, s, now);
+  };
+
+  P.listScroller = function (A, s) {
+    var best = s.scrollers[0], score = -1;
+    s.scrollers.forEach(function (z) {
+      var n = A.rows.filter(function (r) { var c = cx(r.item), y = cy(r.item); return c >= z.x && c <= z.x + z.w && y >= z.y && y <= z.y + z.h; }).length;
+      var sc = n * 100000 + (z.max > 0 ? z.w * z.h / 100 : 0) + (z.id === 0 ? 1 : 0);
+      if (z.id !== 0 && z.max <= 0) return;
+      if (sc > score) { score = sc; best = z; }
+    });
+    return best;
+  };
+
+  /** Rien d'acceptable a l'ecran : defiler, page suivante, filtre « Instagram », puis attendre et recharger. */
+  P.explore = async function (A, s, now) {
+    var sc = this.listScroller(A, s);
+    var r = await this.a.scroll('pr', sc.id, Math.max(160, Math.round(sc.h * 0.8)));
+    if (r && r.after > r.before + 1) { this.pass.scrolls++; this.setStatus('Je fais défiler la liste (' + r.after + '/' + r.max + ')'); return 700; }
+    var pg = A.pager;
+    if (pg && !pg.last && pg.next) {
+      this.pass.pages++; this.needTop = true;
+      await this.click('pr', pg.next, 'Page suivante de la liste (' + pg.info.t + ')');
+      return 1600;
+    }
+    if (!this.pass.netTried) {
+      this.pass.netTried = true;
+      var ig = A.on.filter(function (i) { return /^instagram(\s+\d+)?$/.test(i.n) && cx(i) < s.w * 0.3; })[0];
+      if (ig) { await this.click('pr', ig, 'Filtre « Instagram »'); this.needTop = true; return 1500; }
+    }
+    this.stats.passes++;
+    this.setStatus('Aucune tâche acceptable : nouvelle tentative dans quelques secondes…');
+    this.log('Liste parcourue sans tâche acceptable (' + A.rows.length + ' ligne(s) vue(s)) : attente puis rechargement');
+    await this.sleep(this.delay(15000 + this.o.rnd() * 10000));
+    this.pass = { scrolls: 0, pages: 0, netTried: false };
+    this.skip = new Set(Array.from(this.skip).filter(function (k) { return k.indexOf('|3|') < 0; }));   // les commentaires restent ignores
+    await this.a.reload('pr');
+    return 2000;
+  };
+
+  // ------------------------------------------------------------ Instagram
+  P.finishIg = async function (ok, why) {
+    var t = this.task;
+    if (t) { t.igDone = ok; if (!ok) t.abort = why || 'échec Instagram'; }
+    this.log(ok ? 'Instagram : action faite, retour à PR.SOCIAL' : 'Instagram : échec (' + why + ')');
+    this.stage = 'pr'; this.ig = null;
+    await this.a.show('pr');
+    this.setPhase(ok ? 3 : 2);
+    return 1000;
+  };
+
+  P.tickIg = async function () {
+    var ig = this.ig, now = this.now();
+    if (!ig) { this.stage = 'pr'; await this.a.show('pr'); return 300; }
+    await this.a.show('ig');
+    var s = prep(await this.a.snap('ig'));
+    var on = s.items.filter(function (i) { return i.on && !i.cov; });
+    var age = now - ig.since;
+    this.setPhase(2);
+    if (age > this.o.igTimeout) { this.setStatus('Instagram : trop long, tâche annulée'); return this.finishIg(false, 'Instagram illisible après ' + Math.round(this.o.igTimeout / 1000) + ' s'); }
+    if (s.items.length < 2 || !this.isIg(s.url) && !/login|accounts/.test(s.url)) {
+      if (s.url.indexOf('about:blank') === 0 || s.items.length < 2) { this.setStatus('Instagram : chargement…'); return 700; }
+    }
+    // connexion Instagram necessaire : on met le chrono en pause
+    var logins = on.filter(function (i) { return R.isLoginMarker(i.n); }).length;
+    if (/accounts\/login|\/login/.test(s.url) || logins >= 2) {
+      ig.wasLogin = true; ig.since = now;
+      this.setStatus('Connectez-vous à Instagram (onglet Instagram) : le bot attend…');
+      return 2500;
+    }
+    if (ig.wasLogin) { ig.wasLogin = false; ig.loads++; this.log('Connexion Instagram faite : rechargement du lien'); await this.a.goto('ig', ig.url); return 1500; }
+    if (on.some(function (i) { return R.isActionBlocked(i.n); })) { this.stop('Instagram a limité l’action (réessayez plus tard, baissez la cadence)'); return 0; }
+    if (on.some(function (i) { return R.isUnavailable(i.n); })) { this.log('Profil / publication indisponible : tâche annulée (jamais « Le lien ne fonctionne pas »)'); return this.finishIg(false, 'profil indisponible'); }
+    return ig.kind === 2 ? this.igLike(s, ig, now, age) : this.igFollow(s, ig, now, age);
+  };
+
+  function stable(ig, it) {
+    var pos = [it.x, it.y], ok = !!ig.lastPos && Math.abs(ig.lastPos[0] - pos[0]) <= 3 && Math.abs(ig.lastPos[1] - pos[1]) <= 3;
+    ig.lastPos = pos; return ok;
+  }
+  P.igFollow = async function (s, ig, now, age) {
+    var items = s.items.filter(function (i) { return !i.cov; }), on = items.filter(function (i) { return i.on; });
+    // « S'abonner » a ouvert l'abonnement PAYANT : retour au profil, puis « Suivre »
+    if (on.filter(function (i) { return R.isIgSubPage(i.n); }).length >= 2) {
+      if (!ig.subTrap) { ig.subTrap = true; ig.clicked = false; ig.retries = 0; this.log('Abonnement payant ouvert par erreur : retour au profil puis « Suivre »'); }
+      if (now - ig.subAt < 900) return 300;
+      ig.subAt = now;
+      if (++ig.subBacks > 6) return this.finishIg(false, 'abonnement payant : retour impossible');
+      await this.a.back('ig'); return 1000;
+    }
+    var examine = on.some(function (i) { return i.n.startsWith('examinez ce compte'); });
+    var f = null;
+    items.forEach(function (x) {
+      if (!R.isFollowBtn(x.n) || !x.on && !x.clk) return;
+      if (R.isSubscribeWord(x.n) && !examine) {
+        if (ig.subTrap) return;
+        var sameRow = items.some(function (y) { return y !== x && R.isFollowBtn(y.n) && !R.isSubscribeWord(y.n) && Math.abs(cy(y) - cy(x)) <= Math.max(70, x.h); });
+        if (sameRow) return;
+      }
+      if (examine) { if (!f || x.y > f.y) f = x; } else if (!f || x.y < f.y) f = x;
+    });
+    var followed = !examine && on.some(function (i) { return R.isFollowedText(i.n); });
+    if (followed) { this.setStatus(ig.clicked ? 'Abonnement effectué, retour à PR.SOCIAL…' : 'Déjà suivi, retour à PR.SOCIAL…'); return this.finishIg(true); }
+    if (examine && f) {
+      if (!stable(ig, f)) return 250;
+      if (now - (ig.lastExamineAt || 0) > 1200) { ig.lastExamineAt = now; ig.clicked = true; ig.clickAt = now; await this.click('ig', f, '« Examinez ce compte » : Suivre'); return 600; }
+      return 350;
+    }
+    if (f && !ig.clicked) {
+      if (age < 1500 || !stable(ig, f)) { this.setStatus('Instagram : j’attends que le profil arrête de bouger…'); return 250; }
+      var res = await this.press('ig', f, s, 'Instagram : « ' + f.t + ' »' + (ig.handle ? ' @' + ig.handle : ''));
+      if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus('Instagram : Suivre' + (ig.handle ? ' @' + ig.handle : '')); }
+      return 800;
+    }
+    if (f && ig.clicked) {
+      if (now - ig.clickAt < 6000) { this.setStatus('Instagram : j’attends que le suivi s’affiche…'); return 400; }
+      ig.retries++;
+      if (ig.retries < 2) { ig.clicked = false; ig.lastPos = null; this.log('Suivre : sans effet après 6 s : retour au profil puis nouvel appui'); await this.a.goto('ig', ig.url); ig.since = now - 1500; return 1500; }
+      return this.finishIg(false, 'Suivre sans effet après 2 essais');
+    }
+    this.setStatus('Instagram : je cherche le bouton Suivre…');
+    return 800;
+  };
+
+  /** Coeur du POST (dans la barre d'actions a cote de Commenter / Partager), jamais celui d'un commentaire. */
+  P.postHeart = function (s, liked) {
+    var items = s.items.filter(function (i) { return !i.cov; });
+    var m = items.filter(function (x) { return liked ? R.isLikedIg(x.n) : R.isLikeBtn(x.n); });
+    var bar = m.filter(function (x) {
+      return items.some(function (y) {
+        if (y === x || !y.n) return false;
+        var t = y.n;
+        if (!(t.startsWith('commenter') || t.startsWith('partager') || t.startsWith('envoyer') || t.startsWith('enregistrer') || t.startsWith('comment') || t.startsWith('share') || t.startsWith('save') || t.startsWith('repartager'))) return false;
+        return Math.abs(cy(y) - cy(x)) <= 120 || (Math.abs(cx(y) - cx(x)) <= 90 && Math.abs(cy(y) - cy(x)) <= 420);
+      });
+    });
+    var pool = bar.length ? bar : [];
+    if (!pool.length && !liked) pool = m.filter(function (x) { return x.y > 40; });
+    if (!pool.length) return null;
+    pool.sort(function (a, b) { return ((b.w >= 16 ? 1 : 0) - (a.w >= 16 ? 1 : 0)) || (a.y - b.y); });   // grosse icone d'abord (les coeurs des commentaires sont petits)
+    return pool[0];
+  };
+  P.igLike = async function (s, ig, now, age) {
+    var h = this.postHeart(s, false), lk = this.postHeart(s, true);
+    var liked = !!lk || (!h && s.items.some(function (i) { return i.on && R.isLikedIg(i.n); }));
+    if (liked && (ig.clicked || !h)) { this.setStatus('Like effectué, retour à PR.SOCIAL…'); return this.finishIg(true); }
+    if (h && !ig.clicked) {
+      if (age < 1500 || !stable(ig, h)) { this.setStatus('Instagram : j’attends que la publication arrête de bouger…'); return 250; }
+      var res = await this.press('ig', h, s, "Instagram : J'aime (cœur du post)");
+      if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus("Instagram : J'aime"); }
+      return 800;
+    }
+    if (h && ig.clicked) {
+      if (now - ig.clickAt < 4500) { this.setStatus('Instagram : j’attends que le J’aime s’affiche…'); return 400; }   // jamais 2 appuis rapproches : ils annuleraient le like
+      ig.retries++;
+      if (ig.retries < 2) { ig.clicked = false; ig.lastPos = null; this.log("J'aime : sans effet après 4,5 s, nouvel appui"); return 700; }
+      return this.finishIg(false, "J'aime sans effet après 2 essais");
+    }
+    this.setStatus('Instagram : je cherche le cœur de la publication…');
+    return 800;
+  };
+
+  return { Bot: Bot, analyzePr: analyzePr, prep: prep, PHASES: PHASES };
+});

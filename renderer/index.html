@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PR Bot PC</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="hud">
+  <div class="r1">
+    <b class="brand">PR Bot</b>
+    <div id="phases" class="phases"></div>
+    <div id="status" class="status">Prêt</div>
+  </div>
+  <div class="r2">
+    <button id="bStart" class="go">▶ Démarrer</button>
+    <button id="bPause" disabled>⏸ Pause</button>
+    <button id="bStop" disabled>■ Arrêter</button>
+    <span class="cnt" title="Tâches envoyées en vérification">✔ <b id="cDone">0</b></span>
+    <span class="cnt" title="Tâches annulées">✖ <b id="cCancel">0</b></span>
+    <span class="cnt" title="Lignes / fenêtres ignorées">⤼ <b id="cSkip">0</b></span>
+    <label class="tg"><input type="checkbox" id="oFollow" checked> Abonnement</label>
+    <label class="tg"><input type="checkbox" id="oLike" checked> J'aime</label>
+    <label class="tg" title="Vitesse">Vitesse
+      <select id="oSpeed"><option value="0.6">Rapide</option><option value="1" selected>Normal</option><option value="1.7">Sûr</option></select></label>
+    <label class="tg" title="Nombre maximum de tâches (0 = illimité)">Max <input type="number" id="oMax" min="0" value="0" title="0 = illimité"></label>
+    <span class="sp"></span>
+    <button id="tPr" class="tab on">PR.SOCIAL</button>
+    <button id="tIg" class="tab">Instagram</button>
+    <button id="bLog">Journal</button>
+  </div>
+</header>
+<main id="views">
+  <webview id="wvPr" src="https://pr.social/tasks" partition="persist:prsocial" allowpopups></webview>
+  <webview id="wvIg" src="https://www.instagram.com/" partition="persist:instagram" allowpopups></webview>
+</main>
+<section id="journal" hidden>
+  <div class="jh"><b>Journal</b><span class="sp"></span><button id="bCopy">Copier</button><button id="bClear">Effacer</button><button id="bCloseLog">✕</button></div>
+  <pre id="logbox"></pre>
+</section>
+<script src="../core/rules.js"></script>
+<script src="../core/pagescript.js"></script>
+<script src="../core/bot.js"></script>
+<script src="adapter-electron.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

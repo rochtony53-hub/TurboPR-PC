@@ -1,0 +1,25 @@
+{
+  "name": "prbot-pc",
+  "version": "0.1.0",
+  "description": "PR Bot PC : version Windows (webview) du robot PR.SOCIAL (abonnements et J'aime Instagram)",
+  "main": "main.js",
+  "private": true,
+  "author": "PR Bot",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/run.js && node tests/electron-adapter-test.js",
+    "dist": "electron-builder --win portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "mg.prbot.pc",
+    "productName": "PR Bot PC",
+    "files": ["main.js", "preload.js", "renderer/**", "core/**", "package.json"],
+    "win": { "target": [{ "target": "portable", "arch": ["x64"] }] },
+    "artifactName": "PRBot-PC-${version}.${ext}"
+  }
+}

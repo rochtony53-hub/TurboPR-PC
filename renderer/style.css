@@ -1,0 +1,33 @@
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--tx:#e8eaf0;--mut:#98a0b3;--acc:#6c7cff;--ok:#3ddc84;--warn:#f0b429}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--tx);font:13px "Segoe UI",system-ui,sans-serif}
+#hud{background:var(--panel);border-bottom:1px solid var(--line);padding:6px 10px;display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+.r1,.r2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.brand{color:var(--acc);letter-spacing:.04em}
+.phases{display:flex;gap:4px;flex-wrap:wrap}
+.ph{padding:3px 9px;border-radius:999px;background:#232838;color:var(--mut);font-size:11px;font-weight:700;letter-spacing:.04em}
+.ph.on{background:var(--acc);color:#fff}.ph.done{background:#1c3b2c;color:var(--ok)}
+.status{flex:1;min-width:140px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{background:#232838;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:5px 11px;cursor:pointer;font:inherit}
+button:hover:not(:disabled){border-color:var(--acc)}button:disabled{opacity:.45;cursor:default}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+button.tab.on{background:#2c3350;border-color:var(--acc)}
+.cnt{background:#1d2130;border-radius:8px;padding:4px 8px}
+.tg{display:flex;align-items:center;gap:5px;color:var(--mut)}
+select,input[type=number]{background:#1d2130;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:3px 5px;font:inherit}
+input[type=number]{width:56px}
+.sp{flex:1}
+#views{position:relative;flex:1 1 auto;min-height:0}
+webview{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+webview.hide{visibility:hidden;pointer-events:none;z-index:0}
+webview.show{visibility:visible;z-index:1}
+#journal{position:fixed;right:10px;bottom:10px;width:min(560px,94vw);height:42vh;background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;z-index:10;box-shadow:0 8px 30px #000a}
+#journal[hidden]{display:none}
+.jh{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+#logbox{flex:1;margin:0;padding:8px 10px;overflow:auto;white-space:pre-wrap;font:12px Consolas,monospace;color:#cfd5e4}
+/* fenetre etroite : barre compacte */
+@media (max-width:760px){
+  .tg{font-size:0}.tg input[type=checkbox]{margin:0}.tg select,.tg input[type=number]{font-size:12px}
+  .tg:nth-of-type(1)::after{content:"Abo";font-size:12px}.tg:nth-of-type(2)::after{content:"J'aime";font-size:12px}
+  button{padding:4px 8px}.brand{display:none}.ph{padding:2px 6px;font-size:10px}
+}
