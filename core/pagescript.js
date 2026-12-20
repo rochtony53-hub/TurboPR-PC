@@ -9,7 +9,7 @@
   'use strict';
 
   function install() {
-    if (window.__prbot && window.__prbot.v === 3) return 'ok';
+    if (window.__prbot && window.__prbot.v === 5) return 'ok';
     var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, HEAD: 1, META: 1, LINK: 1, TITLE: 1, TEMPLATE: 1, BR: 1, HR: 1, PATH: 1, CIRCLE: 1, RECT: 1, LINE: 1,
       POLYLINE: 1, POLYGON: 1, G: 1, DEFS: 1, USE: 1, CLIPPATH: 1, ELLIPSE: 1, MASK: 1, IMG: 0 };
     var ROLES = { button: 1, link: 1, tab: 1, menuitem: 1, checkbox: 1, option: 1, switch: 1, radio: 1 };
@@ -152,6 +152,14 @@
       try { el.scrollBy({ top: dy, behavior: 'instant' }); } catch (e) { el.scrollTop = before + dy; }
       return { before: Math.round(before), after: Math.round(el.scrollTop), max: Math.round(el.scrollHeight - el.clientHeight) };
     }
+    /** Position / etat d'une zone defilable : centre de sa partie visible (pour la molette de la souris), defilement actuel et maximum. */
+    function scrollInfo(id) {
+      var el = id === 0 ? (document.scrollingElement || document.documentElement) : scMap.get(id);
+      if (!el || (id !== 0 && !el.isConnected)) return null;
+      var vw2 = window.innerWidth, vh2 = window.innerHeight, r = id === 0 ? { left: 0, top: 0, right: vw2, bottom: vh2 } : el.getBoundingClientRect();
+      var l = Math.max(0, r.left), t = Math.max(0, r.top), rr = Math.min(vw2, r.right), b = Math.min(vh2, r.bottom);
+      return { top: Math.round(el.scrollTop), max: Math.round(el.scrollHeight - el.clientHeight), x: Math.round((l + rr) / 2), y: Math.round((t + b) / 2), h: Math.round(b - t) };
+    }
     function clickSynth(x, y) {
       var el = document.elementFromPoint(x, y);
       if (!el) return false;
@@ -165,9 +173,43 @@
       } catch (e) { return false; }
       return true;
     }
-    window.__prbot = { v: 3, snap: snap, scrollBy: scrollBy, clickSynth: clickSynth };
+
+    // ---- curseur visible (comme celui de l'APK) : un element fixe, jamais cliquable, hors de <body> (donc jamais lu par snap)
+    var cursorEl = null, curPos = null;
+    function ensureCursor() {
+      if (cursorEl && cursorEl.isConnected) return cursorEl;
+      var d = document.createElement('div');
+      d.id = '__prbot_cursor'; d.setAttribute('aria-hidden', 'true');
+      d.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s';
+      d.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30" style="position:absolute;left:-3px;top:-3px;filter:drop-shadow(0 0 6px #19e6ff) drop-shadow(0 2px 3px rgba(0,0,0,.6))">' +
+        '<path d="M4 2 L4 22 L9.2 17.4 L12.6 25.4 L16 24 L12.7 16.2 L19.6 16.2 Z" fill="#19e6ff" stroke="#05222a" stroke-width="1.6" stroke-linejoin="round"/></svg>' +
+        '<span style="position:absolute;left:-16px;top:-16px;width:32px;height:32px;border-radius:50%;border:2px solid #19e6ff;opacity:0;box-sizing:border-box"></span>';
+      (document.documentElement || document.body).appendChild(d);
+      cursorEl = d; return d;
+    }
+    function cursorMove(x, y, ms) {
+      try {
+        var d = ensureCursor(); d.style.opacity = '1';
+        var from = curPos || { x: x, y: y };
+        if (d.animate && ms > 0 && curPos) { d.animate([{ transform: 'translate(' + from.x + 'px,' + from.y + 'px)' }, { transform: 'translate(' + x + 'px,' + y + 'px)' }], { duration: ms, easing: 'cubic-bezier(.25,.1,.25,1)', fill: 'forwards' }); }
+        else d.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+        curPos = { x: x, y: y };
+        return true;
+      } catch (e) { return false; }
+    }
+    function cursorClick() {
+      try {
+        var d = ensureCursor(), ring = d.lastChild;
+        if (ring && ring.animate) ring.animate([{ opacity: 0.9, transform: 'scale(.3)' }, { opacity: 0, transform: 'scale(1.5)' }], { duration: 420, easing: 'ease-out' });
+        return true;
+      } catch (e) { return false; }
+    }
+    function cursorHide() { try { if (cursorEl) { cursorEl.style.opacity = '0'; } curPos = null; } catch (e) { /* ignore */ } return true; }
+
+    window.__prbot = { v: 5, snap: snap, scrollBy: scrollBy, scrollInfo: scrollInfo, clickSynth: clickSynth, cursorMove: cursorMove, cursorClick: cursorClick, cursorHide: cursorHide };
     return 'ok';
   }
 
-  return { source: '(' + install.toString() + ')();', call: function (fn, args) { return 'window.__prbot.' + fn + '(' + (args || []).map(function (a) { return JSON.stringify(a); }).join(',') + ')'; }, install: install };
+  var PROBE = '(function(){try{var b=document.body;return{u:location.href,t:document.title,h:(b&&b.innerText||"").slice(0,500),r:document.readyState,w:window.innerWidth,hh:window.innerHeight}}catch(e){return{u:"",t:"",h:"",r:"x",w:0,hh:0}}})()';
+  return { probe: PROBE, source: '(' + install.toString() + ')();', call: function (fn, args) { return 'window.__prbot.' + fn + '(' + (args || []).map(function (a) { return JSON.stringify(a); }).join(',') + ')'; }, install: install };
 });

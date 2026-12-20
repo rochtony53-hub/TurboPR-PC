@@ -4,8 +4,8 @@
 const http = require('http');
 
 function startMocks(opt) {
-  opt = Object.assign({ pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, unavailable: [], preRunning: null, tasks: null }, opt || {});
-  const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), headerSuivreClicks: 0, suggestSuivreClicks: 0 };
+  opt = Object.assign({ pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null }, opt || {});
+  const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), headerSuivreClicks: 0, suggestSuivreClicks: 0, cf: !!opt.cf };
   const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
   const defaults = [
     { id: 1, kind: 'comment', net: 'instagram', handle: 'c1', places: 5, reward: 0.0057 },
@@ -144,6 +144,18 @@ load();
 
   const prServer = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/cf/status') return json(res, { on: S.cf });
+    if (u.pathname === '/cf/report') { ev(u.searchParams.get('t') || 'cf-report', {}); return json(res, {}); }
+    if ((u.pathname === '/' || u.pathname === '/tasks') && S.cf) {          // faux ecran de verification Cloudflare : ne doit recevoir AUCUN clic ni script du bot
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Just a moment...</title></head><body style="font:16px system-ui;background:#fff;color:#222;padding:40px">
+        <h1>pr.social</h1><p>Vérifiez que vous êtes un humain</p><div id="cb" role="checkbox" style="width:260px;height:56px;border:1px solid #ccc;padding:14px;cursor:pointer">☐ Je suis un humain</div>
+        <p>Cloudflare — Ray ID : 8a1b2c3d</p>
+        <script>
+        document.addEventListener('click',()=>fetch('/cf/report?t=CF-CLICKED'),true);
+        setInterval(()=>{ if(window.__prbot) fetch('/cf/report?t=CF-INJECTED'); fetch('/cf/status').then(r=>r.json()).then(j=>{ if(!j.on) location.reload(); }); },250);
+        </script></body></html>`);
+    }
     if (u.pathname === '/' || u.pathname === '/tasks') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(prPage()); }
     if (u.pathname === '/api/tasks') {
       const page = +u.searchParams.get('page') || 1;
@@ -229,8 +241,8 @@ load();
         prPort = prServer.address().port;
         resolve({
           S, prPort, igPort, events: S.events,
-          prUrl: `http://127.0.0.1:${prPort}/tasks`, prHost: `127.0.0.1:${prPort}`, igHost: `127.0.0.1:${igPort}`, igUrl: `http://127.0.0.1:${igPort}/`,
-          setLogin(v) { S.igLoggedIn = v; },
+          prUrl: `http://127.0.0.1:${prPort}/tasks`, prHost: `127.0.0.1:${prPort}`, igHost: `127.0.0.1:${igPort}`,
+          setLogin(v) { S.igLoggedIn = v; }, setCf(v) { S.cf = !!v; }, igUrl: `http://127.0.0.1:${igPort}/`,
           count(type) { return S.events.filter(e => e.type === type).length; },
           close() { prServer.close(); igServer.close(); }
         });

@@ -131,16 +131,17 @@
     this.o = Object.assign({
       follow: true, like: true, speed: 1, maxTasks: 0, prUrl: 'https://pr.social/tasks', prHost: 'pr.social', igHost: 'instagram.com',
       verifyRetries: 4, igTimeout: 30000, rnd: Math.random, onUpdate: null,
-      gapMin: 0, gapMax: 0, pauseEvery: 0, pauseMin: 60, pauseMax: 120      // rythme (comme l'APK) : attente entre deux tâches, pause de repos toutes les N tâches (0 = aucune)
+      // reglages « comme l'APK » (0 = desactive ; l'interface fournit les valeurs par defaut de l'APK : 3-6 s, pause 60-120 s toutes les 40 taches)
+      minGap: 0, maxGap: 0, pauseEvery: 0, pauseMin: 60, pauseMax: 120, maxPerDay: 0, dayDone: 0, onTaskDone: null, cfStopMin: 20, testMode: false
     }, opts || {});
-    if (typeof this.o.rnd !== 'function') this.o.rnd = Math.random;      // une option « rnd: undefined » ne doit pas masquer la valeur par defaut
     this.running = false; this.paused = false;
     this.stats = { done: 0, cancelled: 0, skipped: 0, errors: 0, passes: 0 };
     this.stage = 'pr'; this.phase = 0; this.status = 'Prêt';
     this.task = null; this.ig = null; this.skip = new Set(); this.clicks = {};
     this.journal = []; this.errRun = 0; this.unknownTicks = 0; this.gotoAt = 0; this.blank = 0;
     this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false; this.lastRow = null; this.modalCloses = 0;
-    this.sigSame = 0; this.lastSig = ''; this.pacedAt = 0;
+    this.sigSame = 0; this.lastSig = '';
+    this.sessionDone = 0; this.dayDone = this.o.dayDone | 0; this.gapUntil = 0; this.gapLong = false; this.cfKind = ''; this.cfSince = 0; this.cfLog = 0;
   }
   var P = Bot.prototype;
 
@@ -151,7 +152,7 @@
     if (this.journal.length > 400) this.journal.shift();
     this.emit();
   };
-  P.setStatus = function (s) { if (this.final || (this.paused && s !== 'En pause')) return; if (s !== this.status) { this.status = s; this.emit(); } };   // apres un arret, une tache encore en vol ne reecrit plus le statut
+  P.setStatus = function (s) { if (s !== this.status) { this.status = s; this.emit(); } };
   P.setPhase = function (i) { if (i !== this.phase) { this.phase = i; this.emit(); } };
   P.emit = function () {
     if (this.o.onUpdate) {
@@ -160,57 +161,87 @@
   };
   P.state = function () {
     return { running: this.running, paused: this.paused, stage: this.stage, phase: this.phase, phases: PHASES, status: this.status, stats: this.stats,
-      task: this.task ? { kind: this.task.kind, handle: this.task.handle, net: this.task.net } : null, journal: this.journal.slice(-200) };
+      task: this.task ? { kind: this.task.kind, handle: this.task.handle, net: this.task.net } : null, journal: this.journal.slice(-200),
+      cf: this.cfKind, sessionDone: this.sessionDone, dayDone: this.dayDone, gapLeft: Math.max(0, this.gapUntil - this.now()), gapLong: this.gapLong };
   };
-  P.delay = function (ms) { return Math.max(30, Math.round(ms * this.o.speed * (0.85 + this.o.rnd() * 0.3))); };
+  P.delay = function (ms) { return Math.max(ms >= 500 ? 220 : 30, Math.round(ms * this.o.speed * (0.85 + this.o.rnd() * 0.3))); };
+  /** Attente de « stabilisation » d'une page (profil / publication Instagram) : suit la vitesse choisie, jamais moins de 0,7 s. */
+  P.settle = function (ms) { return Math.max(700, Math.round(ms * Math.min(1, this.o.speed))); };
   P.sleep = async function (ms) {
     var left = ms;
     while (left > 0 && this.running) { var d = Math.min(left, 250); await this.a.sleep(d); left -= d; }
   };
-  P.stop = function (why) { this.running = false; this.paused = false; if (why && !this.final) { this.setStatus(why); this.log('Arrêt : ' + why); } this.final = true; this.emit(); };
+  P.stop = function (why) { this.running = false; if (why) { this.setStatus(why); this.log('Arrêt : ' + why); } this.emit(); };
   P.pause = function () { this.paused = true; this.setStatus('En pause'); };
   P.resume = function () { this.paused = false; this.setStatus('Reprise…'); };
   P.isPr = function (u) { return String(u).indexOf(this.o.prHost) >= 0; };
   P.isIg = function (u) { return String(u).indexOf(this.o.igHost) >= 0; };
 
   P.run = async function () {
-    this.running = true; this.final = false; this.log('Démarrage du bot PR.SOCIAL');
-    await this.a.show('pr');
+    this.running = true; this.log('Démarrage du bot PR.SOCIAL');
+    try { if (this.a.begin) await this.a.begin(); await this.a.show('pr'); }
+    catch (e) { this.log('Erreur : ' + (e && e.message ? e.message : e)); this.stop(e && e.message ? e.message : 'Navigateur inaccessible'); }
     while (this.running) {
       if (this.paused) { await this.a.sleep(300); continue; }
+      if (this.a.setSpeed) this.a.setSpeed(this.o.speed);            // curseur et molette suivent la vitesse choisie
       var d = 600;
       try { d = await this.tick(); this.errRun = 0; }
       catch (e) {
+        if (e && e.fatal) { this.log('Erreur : ' + e.message); this.stop(e.message); break; }
         this.stats.errors++; this.errRun++; this.log('Erreur : ' + (e && e.message ? e.message : e));
         d = 1500;
         if (this.errRun > 10) { this.stop('Trop d’erreurs consécutives'); break; }
       }
       if (!this.running) break;
       await this.sleep(this.delay(d || 500));
-      if (this.running && this.stats.done !== this.pacedAt && !(this.o.maxTasks > 0 && this.stats.done >= this.o.maxTasks)) { this.pacedAt = this.stats.done; await this.pace(); }
     }
+    try { if (this.a.end) await this.a.end(); } catch (e) { /* ignore */ }
     this.emit();
   };
 
-  function between(rnd, a, b) { return a >= b ? a : Math.round(a + rnd() * (b - a)); }
-  /** Rythme humain (réglages de l'APK) : après chaque tâche faite, attente de gapMin..gapMax s ; toutes les pauseEvery tâches, pause de pauseMin..pauseMax s. */
-  P.pace = async function () {
-    var o = this.o, n = this.stats.done, s;
-    if (o.pauseEvery > 0 && n > 0 && n % o.pauseEvery === 0) {
-      s = between(o.rnd, o.pauseMin, o.pauseMax);
-      this.log('Pause de repos : ' + s + ' s (' + n + ' tâches faites)'); this.setStatus('Pause de repos ' + s + ' s');
-      await this.sleep(s * 1000); return;
+  // ------------------------------------------------------------ Cloudflare, pauses, limite du jour
+  /** Page de verification / blocage Cloudflare : on ne touche a RIEN, l'utilisateur la valide a la main dans Chrome. */
+  P.cfWait = function (which, kind, now) {
+    var name = which === 'ig' ? 'Instagram' : 'PR.SOCIAL';
+    if (!this.cfKind) { this.cfSince = now; this.cfLog = 0; this.log('Cloudflare (' + name + ') : ' + (kind === 'blocked' ? 'accès refusé' : 'vérification de sécurité') + ' : je ne touche à rien, le bot attend'); }
+    this.cfKind = kind;
+    if (kind === 'blocked') this.setStatus('Cloudflare refuse l’accès à ' + name + ' : changez de réseau / attendez, puis rechargez la page à la main');
+    else this.setStatus('Cloudflare : validez la vérification de sécurité dans Chrome (le bot attend)');
+    var mins = (now - this.cfSince) / 60000;
+    if (mins - this.cfLog >= 3) { this.cfLog = Math.floor(mins); this.log('Cloudflare : toujours en attente (' + Math.floor(mins) + ' min)'); }
+    if (this.o.cfStopMin > 0 && mins >= this.o.cfStopMin) { this.cfKind = ''; this.stop('Cloudflare bloque toujours ' + name + ' après ' + this.o.cfStopMin + ' min : validez-le à la main puis relancez'); return 0; }
+    return 3000;
+  };
+  P.cfClear = function () { if (this.cfKind) { this.cfKind = ''; this.log('Cloudflare : vérification passée, le bot reprend'); this.emit(); } };
+
+  /** Ecart entre deux taches (reglages « écart min / max » et « pause toutes les N tâches »). */
+  P.afterDone = function (t) {
+    this.sessionDone++; this.dayDone++;
+    var o = this.o, now = this.now(), ms = 0;
+    if (o.pauseEvery > 0 && this.sessionDone % o.pauseEvery === 0) {
+      var lo = Math.max(0, o.pauseMin), hi = Math.max(lo, o.pauseMax);
+      ms = (lo + Math.floor(o.rnd() * (hi - lo + 1))) * 1000; this.gapLong = true;
+      this.log('Pause de protection du compte : ' + Math.round(ms / 1000) + ' s (toutes les ' + o.pauseEvery + ' tâches)');
+    } else if (o.maxGap > 0) {
+      var a = Math.max(0, o.minGap), b = Math.max(a, o.maxGap);
+      ms = (a + Math.floor(o.rnd() * (b - a + 1))) * 1000 + Math.floor(o.rnd() * 500); this.gapLong = false;
     }
-    if (o.gapMax > 0) {
-      s = between(o.rnd, o.gapMin, o.gapMax);
-      this.setStatus('Attente de ' + s + ' s avant la tâche suivante'); await this.sleep(s * 1000);
-    }
+    this.gapUntil = ms > 0 ? now + ms : 0;
+    if (o.onTaskDone) { try { o.onTaskDone({ kind: t && t.kind, handle: t && t.handle, net: t && t.net, dayDone: this.dayDone, sessionDone: this.sessionDone }); } catch (e) { /* ignore */ } }
+    this.emit();
+  };
+  P.gapWait = function (now) {
+    if (this.task || now >= this.gapUntil) return 0;
+    var left = this.gapUntil - now;
+    this.setStatus((this.gapLong ? 'Pause de protection du compte : ' : 'En cours · prochaine tâche dans ') + Math.ceil(left / 1000) + ' s');
+    return Math.min(left, 1000);
   };
 
   P.tick = async function () {
     var urls = this.a.takeNewWindows ? await this.a.takeNewWindows() : [];
     for (var i = 0; i < urls.length; i++) { (this.newUrls = this.newUrls || []).push(urls[i]); }
     if (this.o.maxTasks > 0 && this.stats.done >= this.o.maxTasks && !this.task) { this.stop('Objectif atteint : ' + this.stats.done + ' tâche(s)'); return 0; }
+    if (this.o.maxPerDay > 0 && this.dayDone >= this.o.maxPerDay && !this.task) { this.stop('Limite quotidienne atteinte (' + this.o.maxPerDay + ')'); return 0; }
     return this.stage === 'ig' ? this.tickIg() : this.tickPr();
   };
 
@@ -263,13 +294,15 @@
   P.tickPr = async function () {
     var now = this.now();
     var s = prep(await this.a.snap('pr'));
+    if (s.cf) return this.cfWait('pr', s.cf, now);
+    this.cfClear();
     if (!this.isPr(s.url)) {                                   // la fenetre PR.SOCIAL a navigue ailleurs
       if (now - this.gotoAt > 8000) { this.gotoAt = now; this.log('Retour sur PR.SOCIAL'); await this.a.goto('pr', this.o.prUrl); }
       return 1500;
     }
     var A = analyzePr(s);
     this.A = A;
-    if (A.login) { this.setStatus('Connectez-vous à PR.SOCIAL (onglet PR.SOCIAL), le bot attend…'); return 2500; }
+    if (A.login) { this.setStatus('Connectez-vous à PR.SOCIAL (dans le navigateur), le bot attend…'); return 2500; }
     if (s.items.length < 3 && !A.known) {
       this.blank++;
       this.setStatus('Page vide, j’attends le chargement…');
@@ -298,11 +331,12 @@
     if (A.next) {
       this.setPhase(4);
       if (this.task && this.task.verifyClicked && !this.task.counted) {
-        this.task.counted = true; this.stats.done++;
+        this.task.counted = true; this.stats.done++; this.afterDone(this.task);
         this.log('✔ Tâche envoyée en vérification (' + this.stats.done + ')' + (this.task.handle ? ' @' + this.task.handle : ''));
       }
-      this.setStatus('Tâche suivante…');
       this.task = null; this.ig = null;
+      var gw0 = this.gapWait(now); if (gw0) return gw0;
+      this.setStatus('Tâche suivante…');
       var r = await this.press('pr', A.next, s, '« Tâche suivante »');
       return r === 'scrolled' ? 500 : 1500;
     }
@@ -310,8 +344,9 @@
     // verification en attente : le bouton a disparu mais la tache n'est pas encore comptee
     if (this.task && this.task.verifyClicked && !this.task.counted && !A.start) {
       if (A.inVerification || now - this.task.lastVerifyAt < 25000) { this.setStatus('Vérification en cours, j’attends…'); return 1500; }
-      this.task.counted = true; this.stats.done++; this.log('✔ Tâche envoyée (sans bouton « suivante », ' + this.stats.done + ')'); this.task = null;
+      this.task.counted = true; this.stats.done++; this.afterDone(this.task); this.log('✔ Tâche envoyée (sans bouton « suivante », ' + this.stats.done + ')'); this.task = null;
     }
+    if (!this.task && !A.openOther && !A.cont) { var gw1 = this.gapWait(now); if (gw1) return gw1; }
 
     // ---------------- tache en cours (bandeau « Continuer »)
     if (A.openOther) { await this.click('pr', A.openOther, 'Une autre tâche est en cours : je l’ouvre'); return 1500; }
@@ -385,6 +420,7 @@
       t.rechecks++;
     }
     if (!btn) return 800;
+    if (this.o.testMode) { this.stop('Mode test : tâche prête à vérifier, rien envoyé (bouton « Vérifier » non touché)'); return 0; }
     var r = await this.press('pr', btn, s, t.rechecks ? '« Revérifier » (essai ' + t.rechecks + ')' : '« Vérifier » ' + (t.kind === 1 ? 'mon abonnement' : "mon J'aime"));
     if (r === 'clicked') { t.verifyClicked = true; t.verifyClicks++; t.lastVerifyAt = now; this.setStatus('Vérification demandée…'); return 2500; }
     return 500;
@@ -528,6 +564,8 @@
     if (!ig) { this.stage = 'pr'; await this.a.show('pr'); return 300; }
     await this.a.show('ig');
     var s = prep(await this.a.snap('ig'));
+    if (s.cf) { ig.since = now; return this.cfWait('ig', s.cf, now); }
+    this.cfClear();
     var on = s.items.filter(function (i) { return i.on && !i.cov; });
     var age = now - ig.since;
     this.setPhase(2);
@@ -539,12 +577,19 @@
     var logins = on.filter(function (i) { return R.isLoginMarker(i.n); }).length;
     if (/accounts\/login|\/login/.test(s.url) || logins >= 2) {
       ig.wasLogin = true; ig.since = now;
-      this.setStatus('Connectez-vous à Instagram (onglet Instagram) : le bot attend…');
+      this.setStatus('Connectez-vous à Instagram (dans le navigateur) : le bot attend…');
       return 2500;
     }
     if (ig.wasLogin) { ig.wasLogin = false; ig.loads++; this.log('Connexion Instagram faite : rechargement du lien'); await this.a.goto('ig', ig.url); return 1500; }
     if (on.some(function (i) { return R.isActionBlocked(i.n); })) { this.stop('Instagram a limité l’action (réessayez plus tard, baissez la cadence)'); return 0; }
     if (on.some(function (i) { return R.isUnavailable(i.n); })) { this.log('Profil / publication indisponible : tâche annulée (jamais « Le lien ne fonctionne pas »)'); return this.finishIg(false, 'profil indisponible'); }
+    // la page doit etre la CIBLE du lien : l'utilisateur a pu naviguer dans l'onglet, ou Instagram a redirige ailleurs
+    if (this.isIg(s.url) && !/\/accounts\/|\/challenge|\/login/.test(s.url) && !R.igSameTarget(ig.url, s.url)) {
+      ig.navFix = (ig.navFix || 0) + 1;
+      if (ig.navFix > 3) return this.finishIg(false, 'la page Instagram ne correspond pas au lien');
+      this.log('Instagram : mauvaise page (' + s.url.replace(/^https?:\/\/[^\/]+/, '').slice(0, 40) + ') : retour au lien de la tâche');
+      ig.clicked = false; ig.lastPos = null; await this.a.goto('ig', ig.url); ig.since = now - 1000; return 1500;
+    }
     return ig.kind === 2 ? this.igLike(s, ig, now, age) : this.igFollow(s, ig, now, age);
   };
 
@@ -581,7 +626,7 @@
       return 350;
     }
     if (f && !ig.clicked) {
-      if (age < 1500 || !stable(ig, f)) { this.setStatus('Instagram : j’attends que le profil arrête de bouger…'); return 250; }
+      if (age < this.settle(1500) || !stable(ig, f)) { this.setStatus('Instagram : j’attends que le profil arrête de bouger…'); return 250; }
       var res = await this.press('ig', f, s, 'Instagram : « ' + f.t + ' »' + (ig.handle ? ' @' + ig.handle : ''));
       if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus('Instagram : Suivre' + (ig.handle ? ' @' + ig.handle : '')); }
       return 800;
@@ -619,7 +664,7 @@
     var liked = !!lk || (!h && s.items.some(function (i) { return i.on && R.isLikedIg(i.n); }));
     if (liked && (ig.clicked || !h)) { this.setStatus('Like effectué, retour à PR.SOCIAL…'); return this.finishIg(true); }
     if (h && !ig.clicked) {
-      if (age < 1500 || !stable(ig, h)) { this.setStatus('Instagram : j’attends que la publication arrête de bouger…'); return 250; }
+      if (age < this.settle(1500) || !stable(ig, h)) { this.setStatus('Instagram : j’attends que la publication arrête de bouger…'); return 250; }
       var res = await this.press('ig', h, s, "Instagram : J'aime (cœur du post)");
       if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus("Instagram : J'aime"); }
       return 800;

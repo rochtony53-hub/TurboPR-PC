@@ -1,221 +1,222 @@
 <!doctype html>
-<html lang="fr" data-theme="gamer">
+<html lang="fr" data-skin="pro">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TurboPR PC · OneSpace</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'">
+<title>TurboPR PC</title>
+<link rel="icon" href="img/logo-mark.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-  <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb000"/><stop offset=".55" stop-color="#ff3d81"/><stop offset="1" stop-color="#c13bff"/></linearGradient>
-  <linearGradient id="kg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ffb000"/><stop offset=".55" stop-color="#ff3d81"/><stop offset="1" stop-color="#c13bff"/></linearGradient>
-  <radialGradient id="kc" cx=".35" cy=".3" r=".9"><stop offset="0" stop-color="#6a6188"/><stop offset=".6" stop-color="#2c2542"/><stop offset="1" stop-color="#171226"/></radialGradient>
-</defs></svg>
 <div id="app">
 
-  <!-- ====== BARRE DE TRANSPORT ====== -->
-  <header id="transport">
-    <div class="brand"><img src="assets/logo.png" alt="OneSpace" id="logo"><div class="brand-t"><b>TurboPR</b><span>PC · <i id="ver">0.2.0</i></span></div></div>
+  <!-- ===== barre du haut : logo, transport, afficheurs LCD ===== -->
+  <header id="top">
+    <div class="brand"><img src="img/logo-mark.png" alt="OneSpace"><div class="bt"><b>TurboPR</b><small>PC · PR.SOCIAL</small></div></div>
 
-    <div class="tbtns">
-      <button id="bStart" class="tb play" title="Démarrer le robot (Ctrl+Entrée)"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg><span>Démarrer</span></button>
-      <button id="bPause" class="tb" title="Pause / Reprendre (Espace)" disabled><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg><span id="bPauseT">Pause</span></button>
-      <button id="bStop" class="tb stop" title="Arrêter" disabled><svg viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></svg><span>Stop</span></button>
+    <div class="transport" role="group" aria-label="Commandes du robot">
+      <button id="bStart" class="tp play" title="Démarrer le robot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg><span>Démarrer</span></button>
+      <button id="bPause" class="tp" title="Pause / reprise" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z"/></svg><span id="bPauseT">Pause</span></button>
+      <button id="bStop" class="tp stop" title="Arrêter le robot" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5.5h13v13h-13z"/></svg><span>Arrêter</span></button>
     </div>
 
     <div class="lcds">
-      <div class="lcd wide"><label>Statut</label><output id="lStatus">Prêt</output></div>
-      <div class="lcd"><label>Aujourd’hui</label><output id="lToday">0</output></div>
-      <div class="lcd"><label>Total</label><output id="lTotal">0</output></div>
-      <div class="lcd"><label>Vitesse</label><output id="lSpeed">Normal</output></div>
+      <div class="lcd wide"><label>ÉTAT</label><div id="lcdStatus" class="lv" title="">Prêt</div></div>
+      <div class="lcd"><label>AUJOURD'HUI</label><div id="lcdDay" class="lv">0</div></div>
+      <div class="lcd"><label>SESSION</label><div id="lcdSession" class="lv">0</div></div>
+      <div class="lcd"><label>ÉCART</label><div id="lcdGap" class="lv">—</div></div>
     </div>
 
-    <div class="tright">
-      <span class="chip" id="chipBr" title="Navigateur piloté"><i class="led" id="ledBr"></i><span class="lg" id="brTxt">navigateur</span><span class="sh">NAV</span></span>
-      <span class="chip" id="chipLic" title="Licence"><i class="led" id="ledLic"></i><span class="lg" id="licTxt">licence</span><span class="sh">LIC</span></span>
-      <button class="sq wa" id="bWa" title="Contacter l’administrateur sur WhatsApp"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.200zm4.5-6.1c-.2-.1-1.500-.7-1.700-.8-.2-.1-.4-.1-.6.100l-.8 1c-.1.200-.3.200-.5.100a6.700 6.700 0 0 1-3.300-2.900c-.2-.4.200-.4.700-1.300.1-.2 0-.3 0-.5l-.8-1.800c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.300 3 3 0 0 0-.9 2.200c0 1.300.9 2.600 1 2.800.1.200 1.800 2.800 4.400 3.900 1.600.7 2.300.7 3.100.6.500-.1 1.500-.6 1.700-1.200.2-.6.2-1.100.2-1.200-.1-.2-.3-.2-.5-.3z"/></svg></button>
-      <button class="sq tg" id="bTg" title="Contacter l’administrateur sur Telegram"><svg viewBox="0 0 24 24"><path d="M21.500 3.200 2.800 10.400c-1.300.5-1.300 1.300-.2 1.600l4.800 1.500 1.800 5.600c.2.600.1.900.8.900.5 0 .8-.2 1.100-.5l2.300-2.200 4.700 3.500c.9.500 1.500.2 1.700-.8l3.100-14.600c.3-1.300-.5-1.900-1.400-1.500zM8.600 13.100l9.600-6c.5-.3.9-.1.5.2l-7.800 7.100-.3 3.300z"/></svg></button>
+    <div class="tools">
+      <button id="licChip" class="chip" title="Licence"><i class="led" id="licLed"></i><span id="licChipT">Licence</span></button>
+      <button id="bSkin" class="chip" title="Changer l'apparence (Pro / Gamer)"><span id="bSkinT">Mode gamer</span></button>
     </div>
   </header>
 
+  <!-- ===== barre « gamer » (visible seulement dans l'apparence Gamer) ===== -->
+  <div id="gamer" class="gonly" aria-label="Progression">
+    <span class="lvl">NIV. <b id="gLevel">1</b></span>
+    <div class="xp"><i id="gXp"></i></div>
+    <span class="combo">COMBO ×<b id="gCombo">0</b></span>
+    <span class="goal" id="gGoal">objectif du jour : 0 / 50</span>
+  </div>
+
   <div id="body">
-    <!-- ====== NAVIGATEUR DE PANNEAUX ====== -->
-    <nav id="rail" aria-label="Panneaux">
-      <button class="nav on" data-tab="robot" title="Robot (1)"><svg viewBox="0 0 24 24"><path d="M12 2a2 2 0 0 1 1 3.700V7h4a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3h4V5.700A2 2 0 0 1 12 2zM8 11a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zm8 0a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM9 16.500h6v1.500H9z"/></svg><span>Robot</span></button>
-      <button class="nav" data-tab="reglages" title="Réglages (2)"><svg viewBox="0 0 24 24"><path d="M4 7h9.100a3 3 0 0 1 5.800 0H20v2h-1.100a3 3 0 0 1-5.800 0H4zm3 8h1.100a3 3 0 0 1 5.800 0H20v2h-6.100a3 3 0 0 1-5.800 0H7z"/></svg><span>Réglages</span></button>
-      <button class="nav" data-tab="licence" title="Licence / jeton (3)"><svg viewBox="0 0 24 24"><path d="M7 14a5 5 0 1 1 4.900-6H22v4h-2v3h-3v-3h-5.100A5 5 0 0 1 7 14zm0-7.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z"/></svg><span>Licence</span></button>
-      <button class="nav" data-tab="journal" title="Journal (4)"><svg viewBox="0 0 24 24"><path d="M4 4h16v2H4zm0 4.500h16v2H4zM4 13h16v2H4zm0 4.500h10v2H4z"/></svg><span>Journal</span></button>
-      <button class="nav" data-tab="aide" title="Aide (5)"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15.500h-2V15.500h2zm1.800-6.300-.9.900c-.7.700-.9 1.200-.9 2.400h-2v-.5c0-1 .3-1.800.9-2.400l1.200-1.200a1.600 1.600 0 0 0 .5-1.200 2 2 0 0 0-4 0H8a4 4 0 0 1 8 0c0 .9-.4 1.600-1.200 2z"/></svg><span>Aide</span></button>
-      <div class="rail-fill"></div>
-      <img src="assets/icon.png" alt="" class="rail-ico">
+    <!-- ===== rail de navigation ===== -->
+    <nav id="nav" aria-label="Sections">
+      <button data-view="bot" class="on"><svg viewBox="0 0 24 24"><path d="M5 5h14v10H5zM9 19h6M12 15v4"/></svg><span>Robot</span></button>
+      <button data-view="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6"/></svg><span>Réglages</span></button>
+      <button data-view="license"><svg viewBox="0 0 24 24"><path d="M8 11V8a4 4 0 018 0v3M6 11h12v9H6z"/></svg><span>Licence</span></button>
+      <button data-view="stats"><svg viewBox="0 0 24 24"><path d="M5 20V11M10 20V5M15 20V9M20 20V14"/></svg><span>Stats</span></button>
+      <button data-view="log"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 11h14M5 16h9"/></svg><span>Journal</span></button>
     </nav>
 
     <main id="main">
-
-      <!-- ========== ROBOT ========== -->
-      <section class="tab on" id="tab-robot">
-        <div class="grid g-robot">
-
-          <div class="panel" id="pBrowser">
-            <div class="ph"><i class="led" id="ledBr2"></i>1 · Navigateur<em>Chrome / Edge / Brave — vous validez Cloudflare vous-même</em></div>
-            <div class="pb">
-              <p class="hint">Le robot n’ouvre aucun faux navigateur : il se connecte à <b>votre vrai navigateur</b> (profil « PR Bot » dédié). Vous vous connectez <b>vous-même</b> à PR.SOCIAL (y compris la vérification Cloudflare) et à Instagram ; la session est gardée.</p>
-              <div class="row">
-                <button id="bOpen" class="big"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2c1.600 0 3 .5 4.200 1.400L12 9.500 7.800 5.400A8 8 0 0 1 12 4zM4 12c0-1.500.4-2.800 1.100-4l4.400 7.600-3.800 1.500A8 8 0 0 1 4 12zm8 8a8 8 0 0 1-4.400-1.300l4.400-1.700 2.700 1.200 1.700 3A8 8 0 0 1 12 20zm6.300-2.500-2.200-3.800L19 9a8 8 0 0 1 .9 3 8 8 0 0 1-1.600 5.500z"/></svg>Ouvrir le navigateur</button>
-                <div class="sel"><label for="oBrowser">Navigateur</label>
-                  <select id="oBrowser"><option value="auto">Automatique</option><option>Chrome</option><option>Edge</option><option>Brave</option></select></div>
-              </div>
-              <div class="steps"><span class="stp" id="s1">① Ouvrir</span><span class="stp" id="s2">② Se connecter (PR.SOCIAL + Instagram)</span><span class="stp" id="s3">③ ▶ Démarrer</span></div>
+      <!-- ================= ROBOT ================= -->
+      <section id="vBot" class="view">
+        <div class="col-l">
+          <div class="panel pPrep" id="pPrep">
+            <h3>Préparation</h3>
+            <ul class="prep">
+              <li id="pvLic"><i class="led"></i><span>Licence</span><em></em></li>
+              <li id="pvChrome"><i class="led"></i><span>Chrome</span><em></em></li>
+              <li id="pvPr"><i class="led"></i><span>PR.SOCIAL</span><em></em></li>
+              <li id="pvIg"><i class="led"></i><span>Instagram</span><em></em></li>
+            </ul>
+            <div class="row" id="chromeRow">
+              <button id="bOpenChrome" class="btn hot">Ouvrir Chrome</button>
+              <button id="bAttach" class="btn" title="Se connecter à un Chrome déjà ouvert avec le mode bot">Connecter</button>
+              <button id="bShowChrome" class="btn" title="Ramener la fenêtre Chrome devant">Afficher Chrome</button>
             </div>
+            <p id="chromeMsg" class="hint">Cliquez sur « Ouvrir Chrome », connectez-vous à PR.SOCIAL (et validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».</p>
           </div>
 
-          <div class="panel" id="pRack">
-            <div class="ph"><i class="led on"></i>2 · Rack des tâches<em>comme dans l’APK</em></div>
-            <div class="pb rack">
-              <div class="rrow">
-                <span class="rname"><i class="led on"></i>Instagram</span>
-                <button class="pad" id="oFollow" data-set="kindFollow" aria-pressed="true"><i></i>Abonnement</button>
-                <button class="pad" id="oLike" data-set="kindLike" aria-pressed="true"><i></i>J’aime</button>
-              </div>
-              <div class="rrow lock"><span class="rname"><i class="led"></i>TikTok</span><button class="pad" disabled><i></i>Abonnement</button><button class="pad" disabled><i></i>J’aime</button><em>APK</em></div>
-              <div class="rrow lock"><span class="rname"><i class="led"></i>X</span><button class="pad" disabled><i></i>Abonnement</button><button class="pad" disabled><i></i>Commentaire</button><em>APK</em></div>
-              <div class="rrow lock"><span class="rname"><i class="led"></i>Facebook</span><button class="pad" disabled><i></i>Abonnement</button><button class="pad" disabled><i></i>J’aime</button><em>APK</em></div>
-            </div>
+          <div id="cfBanner" class="alert" hidden><b>Cloudflare</b><span id="cfText"></span></div>
+
+          <div class="panel pSeq">
+            <h3>Séquence <small>comme l'APK : tâche → commencé → lien → vérification → suivante</small></h3>
+            <div id="seq" class="seq"></div>
+            <div class="playhead"><i id="ph"></i></div>
+            <div class="taskcard" id="taskCard"><span class="tk" id="tkKind">—</span><span id="tkText">Aucune tâche en cours</span></div>
           </div>
 
-          <div class="panel wide" id="pSeq">
-            <div class="ph"><i class="led" id="ledRun"></i>Séquenceur<em id="seqTask">aucune tâche</em></div>
-            <div class="pb">
-              <div class="seq" id="phases"></div>
-              <div class="viz"><canvas id="viz" width="900" height="110"></canvas></div>
-              <div class="vus">
-                <div class="vu"><label>Faites</label><div class="bar"><i id="vuDone"></i></div><output id="cDone">0</output></div>
-                <div class="vu"><label>Annulées</label><div class="bar"><i id="vuCancel"></i></div><output id="cCancel">0</output></div>
-                <div class="vu"><label>Ignorées</label><div class="bar"><i id="vuSkip"></i></div><output id="cSkip">0</output></div>
-                <div class="vu"><label>Erreurs</label><div class="bar"><i id="vuErr"></i></div><output id="cErr">0</output></div>
-              </div>
+          <div class="panel pRack">
+            <h3>Canaux <small>réseau › type de tâche</small></h3>
+            <div class="rack">
+              <label class="ch"><input type="checkbox" id="rkFollow"><i class="led"></i><span>Instagram › Abonnement</span></label>
+              <label class="ch"><input type="checkbox" id="rkLike"><i class="led"></i><span>Instagram › J'aime</span></label>
+              <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>TikTok</span><em>non géré sur PC</em></label>
+              <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>X (Twitter)</span><em>non géré sur PC</em></label>
+              <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>Facebook</span><em>non géré sur PC</em></label>
+            </div>
+            <div class="vu" aria-label="Activité"><label>ACTIVITÉ</label><div class="meter" id="vuL"></div><div class="meter" id="vuR"></div></div>
+          </div>
+        </div>
+
+        <div class="col-r">
+          <div class="stage panel">
+            <div class="sh">
+              <button id="tPr" class="tab on">PR.SOCIAL</button>
+              <button id="tIg" class="tab">Instagram</button>
+              <span class="sp"></span>
+              <span id="pvNote" class="hint">Aperçu en direct</span>
+              <button id="bMax" class="tab ic" title="Agrandir l'aperçu dans la fenêtre (Échap pour revenir)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span id="bMaxT">Agrandir</span></button>
+              <button id="bFull" class="tab ic" title="Plein écran (F11) : l'aperçu occupe tout l'écran"><svg viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3zM21 3h-7v2h5v5h2zM3 21h7v-2H5v-5H3zM21 21h-7v-2h5v-5h2z"/></svg><span id="bFullT">Plein écran</span></button>
+            </div>
+            <div id="stageBody" class="sb">
+              <img id="pvImg" alt="Aperçu de la page Chrome" hidden>
+              <div id="pvEmpty" class="empty"><img src="img/logo.png" alt=""><p>L'aperçu de Chrome apparaît ici<br>dès que le robot est connecté.</p></div>
             </div>
           </div>
-
-          <div class="panel wide" id="pMini">
-            <div class="ph"><i class="led on"></i>Dernières lignes<em><a href="#" data-goto="journal">voir tout le journal</a></em></div>
-            <pre class="mini" id="miniLog"></pre>
+          <div class="panel con">
+            <h3>Console <button id="bLogMore" class="mini">Journal complet</button></h3>
+            <pre id="conBox"></pre>
           </div>
         </div>
       </section>
 
-      <!-- ========== RÉGLAGES ========== -->
-      <section class="tab" id="tab-reglages">
-        <div class="grid g-set">
+      <!-- ================= RÉGLAGES ================= -->
+      <section id="vSettings" class="view over" hidden>
+        <div class="vh"><h2>Réglages</h2><span class="sp"></span><button id="bReset" class="btn">Valeurs par défaut</button><button class="btn x" data-close>✕</button></div>
+        <div class="grid">
           <div class="panel">
-            <div class="ph"><i class="led on"></i>Vitesse<em>mêmes 5 niveaux que l’APK</em></div>
-            <div class="pb knobs one"><div class="knobbox" data-key="speed" data-min="1" data-max="5" data-fmt="speed"></div>
-              <p class="hint">Prudent → Ultra Pro : plus c’est rapide, moins le robot attend entre ses gestes. « Normal » est conseillé.</p></div>
-          </div>
-          <div class="panel">
-            <div class="ph"><i class="led on"></i>Rythme<em>comme les réglages de l’APK</em></div>
-            <div class="pb knobs">
-              <div class="knobbox" data-key="maxPerDay" data-min="0" data-max="100000" data-unit="" data-label="Limite / jour" data-zero="illimité"></div>
-              <div class="knobbox" data-key="minGapS" data-min="1" data-max="3600" data-unit="s" data-label="Attente min"></div>
-              <div class="knobbox" data-key="maxGapS" data-min="1" data-max="7200" data-unit="s" data-label="Attente max"></div>
-              <div class="knobbox" data-key="pauseEvery" data-min="0" data-max="10000" data-unit="" data-label="Pause toutes les" data-zero="jamais" data-suffix=" tâches"></div>
-              <div class="knobbox" data-key="pauseMinS" data-min="1" data-max="3600" data-unit="s" data-label="Pause min"></div>
-              <div class="knobbox" data-key="pauseMaxS" data-min="1" data-max="7200" data-unit="s" data-label="Pause max"></div>
+            <h3>Vitesse du robot</h3>
+            <div class="knobrow">
+              <div id="kSpeed" class="knob" role="slider" tabindex="0" aria-label="Vitesse" aria-valuemin="1" aria-valuemax="5" aria-valuenow="2"><i></i></div>
+              <div class="kv"><b id="kName">Normal</b><small id="kFactor">×1,0</small></div>
             </div>
+            <div class="lvls" id="lvls"></div>
           </div>
+
           <div class="panel">
-            <div class="ph"><i class="led on"></i>Affichage et confort</div>
-            <div class="pb sw">
-              <label class="swrow"><input type="checkbox" id="oCursor"><span class="tg"></span><b>Curseur visible</b><small>un curseur doré glisse jusqu’au point touché dans le navigateur (comme l’APK)</small></label>
-              <label class="swrow"><input type="checkbox" id="oOnTop"><span class="tg"></span><b>Fenêtre toujours au-dessus</b><small>garde le panneau visible pendant que le robot travaille</small></label>
-              <label class="swrow"><input type="checkbox" id="oSound"><span class="tg"></span><b>Sons</b><small>petit bip à la fin ou à l’arrêt du robot</small></label>
-              <div class="row"><div class="sel"><label for="oTheme">Thème</label><select id="oTheme"><option value="gamer">Gamer (néon OneSpace)</option><option value="studio">Studio (gris / orange)</option></select></div>
-                <button id="bReset" class="ghost">Valeurs par défaut</button></div>
-            </div>
+            <h3>Écart entre deux tâches</h3>
+            <div class="fld"><label for="sMinGap">Minimum (s)</label><input id="sMinGap" type="number" min="1" max="3600"></div>
+            <div class="fld"><label for="sMaxGap">Maximum (s)</label><input id="sMaxGap" type="number" min="1" max="7200"></div>
+            <h3 class="sub">Pause de protection du compte</h3>
+            <div class="fld"><label for="sPauseEvery">Toutes les (tâches, 0 = jamais)</label><input id="sPauseEvery" type="number" min="0" max="10000"></div>
+            <div class="fld"><label for="sPauseMin">Durée min (s)</label><input id="sPauseMin" type="number" min="1" max="3600"></div>
+            <div class="fld"><label for="sPauseMax">Durée max (s)</label><input id="sPauseMax" type="number" min="1" max="7200"></div>
+          </div>
+
+          <div class="panel">
+            <h3>Limite et types</h3>
+            <div class="fld"><label for="sMaxDay">Limite par jour (0 = illimité)</label><input id="sMaxDay" type="number" min="0" max="100000"></div>
+            <label class="sw"><input type="checkbox" id="sNetIg"><i></i><span>Réseau Instagram</span></label>
+            <label class="sw"><input type="checkbox" id="sKindFollow"><i></i><span>Abonnement (Suivre)</span></label>
+            <label class="sw"><input type="checkbox" id="sKindLike"><i></i><span>J'aime</span></label>
+            <label class="sw dis"><input type="checkbox" disabled><i></i><span>TikTok · X · Facebook <em>non gérés sur PC</em></span></label>
+          </div>
+
+          <div class="panel">
+            <h3>Affichage et outils</h3>
+            <label class="sw"><input type="checkbox" id="sCursor"><i></i><span>Curseur visible (le robot déplace un vrai curseur)</span></label>
+            <label class="sw"><input type="checkbox" id="sPreview"><i></i><span>Aperçu en direct de Chrome</span></label>
+            <label class="sw"><input type="checkbox" id="sNotif"><i></i><span>Notification à la fin</span></label>
+            <label class="sw"><input type="checkbox" id="sTest"><i></i><span>Mode test : s'arrête avant « Vérifier » (rien n'est envoyé)</span></label>
+            <h3 class="sub">Apparence</h3>
+            <div class="seg" id="sSkin"><button data-skin="pro">Pro</button><button data-skin="gamer">Gamer</button></div>
+          </div>
+
+          <div class="panel wide">
+            <h3>Navigateur <small>contre le blocage Cloudflare</small></h3>
+            <div class="seg" id="sMode"><button data-mode="chrome">Chrome / Edge réel (conseillé)</button><button data-mode="integrated">Fenêtre intégrée (secours)</button></div>
+            <p class="hint">Le mode Chrome pilote votre vrai navigateur dans un profil dédié : vous vous connectez et validez Cloudflare vous-même une seule fois, le robot se branche ensuite. La fenêtre intégrée est souvent bloquée par Cloudflare.</p>
+            <div class="fld"><label for="sPort">Port local (127.0.0.1)</label><input id="sPort" type="number" min="1024" max="65535"></div>
+            <div class="fld grow"><label for="sBrowser">Autre navigateur (chemin complet du .exe, vide = Chrome / Edge / Brave automatique)</label><input id="sBrowser" type="text" spellcheck="false" placeholder="C:\Program Files\...\chrome.exe"></div>
+            <div class="row"><button id="bQuitChrome" class="btn">Fermer Chrome</button><button id="bDisc" class="btn">Déconnecter</button></div>
           </div>
         </div>
       </section>
 
-      <!-- ========== LICENCE ========== -->
-      <section class="tab" id="tab-licence">
-        <div class="grid g-lic">
+      <!-- ================= LICENCE ================= -->
+      <section id="vLicense" class="view over" hidden>
+        <div class="vh"><h2>Licence</h2><span class="sp"></span><button class="btn x" data-close>✕</button></div>
+        <div class="grid one">
           <div class="panel">
-            <div class="ph"><i class="led" id="ledLic2"></i>Licence<em>jeton de l’administrateur (même système que l’APK)</em></div>
-            <div class="pb">
-              <div class="licstat" id="licStat">…</div>
-              <label class="fl" for="devCode">Code appareil (à donner à l’administrateur)</label>
-              <div class="row"><output id="devCode" class="code">TB-0000-0000</output><button id="bCopyDev" class="ghost">Copier</button></div>
-              <label class="fl" for="tokIn">Jeton</label>
-              <textarea id="tokIn" rows="3" spellcheck="false" placeholder="Collez ici le jeton reçu (ex. ABCDEFGH-IJKLMNOP-…)"></textarea>
-              <div class="row"><button id="bTok" class="big go">Activer le jeton</button><span id="tokMsg" class="msg" role="status"></span></div>
-              <div class="fl">Demander un jeton</div>
-              <div class="row">
-                <button id="bWa2" class="big wa"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>WhatsApp</button>
-                <button id="bTg2" class="big tg"><svg viewBox="0 0 24 24"><path d="M21.500 3.200 2.800 10.400c-1.300.5-1.300 1.300-.2 1.600l4.800 1.500 1.800 5.600c.2.600.1.900.8.900.5 0 .8-.2 1.100-.5l2.300-2.200 4.700 3.500c.9.500 1.500.2 1.700-.8l3.100-14.600c.3-1.300-.5-1.900-1.400-1.500z"/></svg>Telegram</button>
-              </div>
-              <p class="hint" id="contactNote">WhatsApp s’ouvre avec votre code appareil déjà écrit ; pour Telegram, le message est copié : collez-le dans la discussion.</p>
-            </div>
+            <div class="licst"><i class="led" id="lsLed"></i><div><b id="lsTitle">Licence requise</b><p id="lsText" class="hint"></p></div></div>
+            <div class="dev"><label>Code appareil de ce PC</label><div class="lcd wide"><div id="devCode" class="lv">TB-····-····</div></div><button id="bCopyDev" class="btn">Copier</button></div>
           </div>
           <div class="panel">
-            <div class="ph"><i class="led" id="ledKey"></i>Clé publique<em>la même que l’APK (license_pubkey.txt)</em></div>
-            <div class="pb">
-              <p class="hint" id="keyState">…</p>
-              <p class="hint">Le jeton est signé par l’administrateur ; ici il n’y a que la clé <b>publique</b> : elle vérifie un jeton mais ne peut jamais en fabriquer un. Collez le contenu de <code>license_pubkey.txt</code> (une seule fois).</p>
-              <textarea id="keyIn" rows="3" spellcheck="false" placeholder="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…"></textarea>
-              <div class="row"><button id="bKey" class="ghost">Installer la clé</button><span id="keyMsg" class="msg" role="status"></span></div>
-            </div>
+            <h3>Entrer le jeton</h3>
+            <p class="hint">Collez ici le jeton créé par l'administrateur (même application Admin et même format que l'APK). Un jeton est lié à un appareil : donnez à l'administrateur le code de CE PC (ci-dessus).</p>
+            <textarea id="tokenBox" rows="3" spellcheck="false" placeholder="Collez le jeton…"></textarea>
+            <div class="row"><button id="bPaste" class="btn">Coller</button><button id="bActivate" class="btn hot">Activer le jeton</button></div>
+            <p id="tokenMsg" class="msg" role="status"></p>
+          </div>
+          <div class="panel">
+            <h3>Demander un jeton</h3>
+            <p class="hint">Le message contient déjà le code appareil. WhatsApp ouvre la discussion avec le texte prêt ; Telegram ouvre le contact et le message est copié : il suffit de le coller.</p>
+            <div class="row"><button id="bWa" class="btn wa">WhatsApp</button><button id="bTg" class="btn tg">Telegram</button></div>
+            <p id="contactMsg" class="msg" role="status"></p>
           </div>
         </div>
       </section>
 
-      <!-- ========== JOURNAL ========== -->
-      <section class="tab" id="tab-journal">
-        <div class="panel full">
-          <div class="ph"><i class="led on"></i>Journal<em>
-            <button id="bCopy" class="mini-b">Copier</button><button id="bClear" class="mini-b">Effacer</button></em></div>
-          <pre id="logbox" class="log"></pre>
+      <!-- ================= STATS ================= -->
+      <section id="vStats" class="view over" hidden>
+        <div class="vh"><h2>Statistiques</h2><span class="sp"></span><button class="btn x" data-close>✕</button></div>
+        <div class="grid one">
+          <div class="panel"><h3>7 derniers jours <small>tâches validées</small></h3><div id="bars" class="bars"></div></div>
+          <div class="panel"><h3>Détail</h3><pre id="statsTxt"></pre></div>
         </div>
       </section>
 
-      <!-- ========== AIDE ========== -->
-      <section class="tab" id="tab-aide">
-        <div class="grid g-help">
-          <div class="panel">
-            <div class="ph"><i class="led on"></i>Démarrage en 3 étapes</div>
-            <div class="pb help">
-              <ol>
-                <li><b>Licence</b> : onglet Licence → collez la clé publique (une fois) puis votre jeton.</li>
-                <li><b>Navigateur</b> : « Ouvrir le navigateur ». Connectez-vous à <b>PR.SOCIAL</b> (validez Cloudflare vous-même) et à <b>Instagram</b>, dans les deux onglets ouverts.</li>
-                <li><b>Démarrer</b> : le robot se connecte à ces onglets, fait les tâches (abonnement / J’aime) puis « Vérifier » et « Tâche suivante ».</li>
-              </ol>
-              <p class="hint">Le navigateur reste ouvert quand le robot s’arrête. Ne fermez pas les deux onglets PR.SOCIAL / Instagram pendant qu’il travaille.</p>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="ph"><i class="led on"></i>Sécurité du robot</div>
-            <div class="pb help">
-              <ul>
-                <li>Il ne clique <b>jamais</b> sur « Le lien ne fonctionne pas », ne se déconnecte jamais et ne clique jamais sur « Ne plus suivre » / « Se désabonner ».</li>
-                <li>Aucun mot de passe n’est lu ni stocké : la connexion se fait dans votre navigateur.</li>
-                <li>Raccourcis : <kbd>1</kbd>–<kbd>5</kbd> panneaux · <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> démarrer · <kbd>Espace</kbd> pause.</li>
-              </ul>
-              <div class="row"><button class="big wa" data-contact="whatsapp">WhatsApp</button><button class="big tg" data-contact="telegram">Telegram</button></div>
-            </div>
-          </div>
-        </div>
+      <!-- ================= JOURNAL ================= -->
+      <section id="vLog" class="view over" hidden>
+        <div class="vh"><h2>Journal</h2><span class="sp"></span><button id="bCopy" class="btn">Copier</button><button id="bClear" class="btn">Effacer</button><button class="btn x" data-close>✕</button></div>
+        <div class="panel logp"><pre id="logBox"></pre></div>
       </section>
     </main>
   </div>
-
-  <footer id="status">
-    <span><i class="led" id="ledFoot"></i><span id="fStat">…</span></span>
-    <span id="fHint">TurboPR PC · OneSpace</span>
-    <span id="fVer"></span>
-  </footer>
 </div>
-<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="../core/rules.js"></script>
+<script src="../core/pagescript.js"></script>
+<script src="../core/bot.js"></script>
+<script src="../core/chrome-adapter.js"></script>
+<script src="../core/prefs.js"></script>
+<script src="adapter-electron.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

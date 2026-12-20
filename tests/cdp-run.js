@@ -1,0 +1,214 @@
+/* Tests « Chrome reel » : le vrai core/bot.js pilote un VRAI Chromium (lance par ChromeManager, protocole DevTools brut, sans Playwright)
+ * via ChromeAdapter, contre le faux PR.SOCIAL + faux Instagram. C'est exactement le chemin utilise par l'application sous Windows
+ * (Chrome / Edge reel), a l'exception du binaire (ici Chromium sans fenetre).
+ * ATTENTION : ce n'est pas le vrai site ; seulement la coherence du bot avec ce que montrent les captures d'ecran du client. */
+'use strict';
+const os = require('os'), path = require('path'), fs = require('fs');
+const { chromium } = require('playwright');             // uniquement pour retrouver le binaire Chromium
+const { startMocks } = require('./mock/servers.js');
+const { ChromeManager, portFree } = require('../core/cdp.js');
+const ChromeAdapter = require('../core/chrome-adapter.js');
+const { Bot } = require('../core/bot.js');
+
+let pass = 0, fail = 0;
+function ck(name, cond, extra) { if (cond) pass++; else { fail++; console.log('  ✗ ECHEC : ' + name + (extra ? '  → ' + extra : '')); } }
+let nextPort = +process.env.PORT_BASE || 9400;
+async function freePort() { for (;;) { const p = nextPort++; if (await portFree(p)) return p; } }
+
+async function openChrome(m, view, gate) {
+  const port = await freePort();
+  const mgr = new ChromeManager({ port, profileDir: fs.mkdtempSync(path.join(os.tmpdir(), 'prbot-t-')), exe: chromium.executablePath(), prUrl: m.prUrl, igUrl: m.igUrl,
+    prMatch: m.prHost, igMatch: m.igHost, singleUrl: true, gate, extraArgs: ['--headless=new', '--no-sandbox', '--window-size=' + view.width + ',' + view.height, '--force-device-scale-factor=1'] });
+  await mgr.launch(); await mgr.attach();
+  return mgr;
+}
+
+async function scenario(name, o) {
+  if (process.env.ONLY && name.indexOf(process.env.ONLY) < 0) return;
+  const t0 = Date.now();
+  const m = await startMocks(o.mock || {});
+  const mgr = await openChrome(m, o.view, o.gate);
+  const a = new ChromeAdapter(mgr, { scale: o.clock || 10, cursor: o.cursor !== false, rnd: () => 0.5 });
+  const bot = new Bot(a, Object.assign({ prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, speed: 1, rnd: () => 0.5 }, o.bot || {}));
+  const ctx = { m, mgr, a, bot }; const v0 = a.now();
+  if (o.during) o.during(ctx);
+  const guard = setTimeout(() => bot.stop('délai du test dépassé'), o.limit || 150000);
+  await bot.run();
+  clearTimeout(guard);
+  const vp = await mgr.probe('pr').catch(() => null);
+  console.log(`\n■ ${name}  [fenêtre ${o.view.width}×${o.view.height}, viewport lu ${vp ? vp.w + '×' + vp.hh : '?'}]  ${((Date.now() - t0) / 1000).toFixed(1)} s réelles  (attentes virtuelles ${((a.now() - v0) / 1000).toFixed(0)} s, ${bot.stats.done ? ((a.now() - v0) / 1000 / bot.stats.done).toFixed(1) : '-'} s/tâche) → faites=${bot.stats.done} annulées=${bot.stats.cancelled} ignorées=${bot.stats.skipped} erreurs=${bot.stats.errors}`);
+  ctx.vp = vp;
+  try { await o.check(ctx); } catch (e) { fail++; console.log('  ✗ exception dans la vérification : ' + e.message + '\n' + e.stack.split('\n').slice(1, 3).join('\n')); }
+  if (process.env.VERBOSE) console.log(bot.journal.slice(-60).join('\n'));
+  try { await mgr.quitBrowser(); } catch (e) { /* ignore */ }
+  m.close();
+}
+function forbidden(m) {
+  ck('jamais « Le lien ne fonctionne pas »', m.count('BROKEN-LINK-CLICKED') === 0);
+  ck('jamais le « Suivre » de l’en-tête d’une publication (tâche J’aime)', m.count('HEADER-SUIVRE-CLICKED') === 0);
+  ck('jamais un « Suivre » de suggestion', m.count('SUGGESTION-SUIVRE-CLICKED') === 0);
+  ck('jamais « Vérifier » sans avoir fait l’action Instagram', m.count('VERIFY-WITHOUT-ACTION') === 0);
+}
+const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
+const pages = mgr => [...mgr.known.values()].filter(t => t.type === 'page');
+const cursorState = (mgr, tab) => mgr.send(tab, 'Runtime.evaluate', { expression: '(function(){var e=document.getElementById("__prbot_cursor");return e?{op:e.style.opacity,on:1}:{on:0}})()', returnByValue: true }).then(r => r.result.value);
+const NARROW = { width: 900, height: 600 }, WIDE = { width: 1366, height: 768 };
+
+(async () => {
+  // ---- client WebSocket : gros messages (trames a longueur 64 bits)
+  {
+    const m = await startMocks({}); const mgr = await openChrome(m, NARROW);
+    const r = await mgr.send('pr', 'Runtime.evaluate', { expression: '"x".repeat(300000)', returnByValue: true });
+    ck('WebSocket : message de 300 Ko reçu en entier', r.result.value.length === 300000);
+    const sh = await mgr.screenshot('pr');
+    ck('capture d’écran JPEG (aperçu)', /^data:image\/jpeg;base64,/.test(sh) && sh.length > 1000);
+    const st = mgr.status();
+    ck('état : connecté, 2 onglets reconnus', st.connected && st.pr && st.ig && /^Chrome\//.test(st.browser), JSON.stringify(st));
+    await mgr.quitBrowser(); m.close();
+  }
+
+  // ---- page en chargement : jamais de script injecte (elle pourrait etre la verification Cloudflare qui s'affiche)
+  {
+    const sent = [];
+    const fake = state => ({ send: async (tab, method, params) => { sent.push(params.expression || method); if (/readyState/.test(params.expression || '') && /location\.href/.test(params.expression || '') && /innerText/.test(params.expression || '')) return { result: { value: state } }; return { result: { value: { items: [], scrollers: [], dialogs: [] } } }; } });
+    const loading = { u: 'https://pr.social/tasks', t: '', h: '', r: 'loading', w: 900, hh: 600 };
+    let a = new ChromeAdapter(fake(loading), { cursor: false }); let s = await a.snap('pr');
+    ck('page en chargement : aucun script injecté (une seule lecture passive)', sent.length === 1 && !sent.some(x => x.indexOf('__prbot') >= 0 && x.indexOf('install') >= 0 && x.length > 400), 'envois=' + sent.length);
+    ck('page en chargement : instantané vide renvoyé (le robot attend)', s && s.items.length === 0 && !s.cf);
+    sent.length = 0; a = new ChromeAdapter(fake({ u: 'https://pr.social/tasks', t: '', h: '', r: 'interactive', w: 900, hh: 600 }), { cursor: false }); await a.snap('pr');
+    ck('page vide (sans titre ni texte) : aucun script injecté', sent.length === 1, 'envois=' + sent.length);
+    sent.length = 0; a = new ChromeAdapter(fake({ u: 'https://pr.social/tasks', t: 'PR.SOCIAL', h: 'Tâches', r: 'complete', w: 900, hh: 600 }), { cursor: false }); await a.snap('pr');
+    ck('page chargée : lecture normale (script injecté)', sent.length >= 3, 'envois=' + sent.length);
+  }
+
+  for (const view of [NARROW, WIDE]) {
+    const tag = view.width < 1100 ? 'étroite (modal)' : 'large (3 colonnes)';
+    const cur = view === NARROW;
+    await scenario('Chrome réel — flux complet, mise en page ' + tag + (cur ? ', curseur visible' : ', curseur désactivé'), { view, cursor: cur, bot: { maxTasks: 5 }, async check({ m, bot, mgr, a }) {
+      ck('5 tâches faites', bot.stats.done === 5, 'faites=' + bot.stats.done);
+      ck('commencées : seulement abonnements/J’aime Instagram (3,5,8,4,6)', JSON.stringify(starts(m).sort()) === JSON.stringify([3, 4, 5, 6, 8]), JSON.stringify(starts(m)));
+      ck('commentaires et TikTok jamais commencés', !starts(m).some(i => [1, 2, 7].includes(i)));
+      ck('3 abonnements Instagram faits', ['f1', 'f2', 'f3'].every(h => m.S.igFollowed.has(h)));
+      ck('2 J’aime Instagram faits', m.S.igLiked.has('p1') && m.S.igLiked.has('p2'));
+      ck('5 vérifications envoyées', m.count('verify') === 5);
+      ck('aucune annulation', m.count('cancel') === 0);
+      ck('les onglets ouverts par le lien de la tâche sont refermés (2 onglets restent)', pages(mgr).length === 2, 'onglets=' + pages(mgr).length);
+      ck('vrais clics souris envoyés', a.clicksLog.length >= 20, 'clics=' + a.clicksLog.length);
+      const cs = await cursorState(mgr, 'pr');
+      if (cur) ck('curseur : présent dans la page, puis masqué à l’arrêt', cs.on === 1 && cs.op === '0', JSON.stringify(cs));
+      else ck('curseur désactivé : aucun élément ajouté à la page', cs.on === 0, JSON.stringify(cs));
+      forbidden(m);
+    } });
+  }
+  // ---- defilement : le bot cherche une tache acceptable plus bas / sur d'autres pages (vraie molette de souris)
+  const mk = (id, kind, net, handle, extra) => Object.assign({ id, kind, net, handle, places: 3, reward: 0.002 }, extra || {});
+  const longList = [];
+  for (let i = 1; i <= 11; i++) longList.push(mk(i, i % 2 ? 'comment' : 'follow', i % 2 ? 'instagram' : 'tiktok', 'z' + i));
+  longList.push(mk(12, 'follow', 'instagram', 'f9'), mk(13, 'like', 'instagram', 'l9', { post: 'p9' }));
+  await scenario('Longue liste : le bot fait défiler (molette) jusqu’aux tâches acceptables', { view: NARROW, cursor: true, mock: { pageSize: 30, tasks: longList }, bot: { maxTasks: 2 }, check({ m, bot, a }) {
+    ck('2 tâches faites (abonnement f9 puis J’aime l9)', bot.stats.done === 2 && m.S.igFollowed.has('f9') && m.S.igLiked.has('p9'), 'faites=' + bot.stats.done);
+    ck('seules les tâches 12 et 13 ont été commencées', JSON.stringify(starts(m).sort((x, y) => x - y)) === '[12,13]', JSON.stringify(starts(m)));
+    ck('le bot a fait défiler la liste (journal / statut)', bot.journal.some(l => /défil|Ligne/.test(l)) && a.wheelLog >= 2, 'crans de molette=' + a.wheelLog);
+    ck('la molette réelle a fonctionné (repli programmé inutile)', a.wheelFallback === 0, 'replis=' + a.wheelFallback);
+    forbidden(m);
+  } });
+  const pages3 = [];
+  for (let i = 1; i <= 9; i++) pages3.push(mk(i, 'comment', 'instagram', 'q' + i));
+  pages3.push(mk(10, 'follow', 'instagram', 'f9'), mk(11, 'follow', 'instagram', 'f8'));
+  await scenario('Liste en 3 pages : les tâches acceptables sont sur la page 3', { view: WIDE, cursor: false, mock: { pageSize: 4, tasks: pages3 }, bot: { maxTasks: 2 }, check({ m, bot }) {
+    ck('2 abonnements faits', bot.stats.done === 2 && m.S.igFollowed.has('f9') && m.S.igFollowed.has('f8'), 'faites=' + bot.stats.done);
+    ck('pages suivantes ouvertes (au moins 2 fois)', bot.journal.filter(l => l.indexOf('Page suivante') >= 0).length >= 2, bot.journal.filter(l => l.indexOf('Page suivante') >= 0).length + '');
+    ck('aucun commentaire commencé', starts(m).every(i => i >= 10), JSON.stringify(starts(m)));
+    forbidden(m);
+  } });
+  // ---- vitesses elevees (Turbo / Ultra Pro) : meme resultat, aucune double action
+  for (const [sp, nm] of [[0.67, 'Rapide'], [0.45, 'Turbo'], [0.33, 'Ultra Pro']]) {
+    await scenario('Vitesse ' + nm + ' (délais × ' + sp + ') : mêmes résultats, aucune action en double', { view: NARROW, cursor: true, bot: { maxTasks: 5, speed: sp }, check({ m, bot, a }) {
+      ck(nm + ' : 5 tâches faites', bot.stats.done === 5, 'faites=' + bot.stats.done);
+      ck(nm + ' : tâches commencées exactes (3,4,5,6,8), une fois chacune', JSON.stringify(starts(m).sort()) === JSON.stringify([3, 4, 5, 6, 8]), JSON.stringify(starts(m)));
+      ck(nm + ' : 3 abonnements + 2 J’aime Instagram, rien d’autre', ['f1', 'f2', 'f3'].every(h => m.S.igFollowed.has(h)) && m.S.igFollowed.size === 3 && m.S.igLiked.size === 2, m.S.igFollowed.size + '/' + m.S.igLiked.size);
+      ck(nm + ' : exactement 5 vérifications, aucune annulation', m.count('verify') === 5 && m.count('cancel') === 0, m.count('verify') + '/' + m.count('cancel'));
+      ck(nm + ' : aucune ligne ignorée à tort', bot.stats.skipped <= 1, 'ignorées=' + bot.stats.skipped);
+      forbidden(m);
+    } });
+  }
+
+  await scenario('Chrome réel — service de vérification occupé → Revérifier', { view: NARROW, mock: { busyFirst: true }, bot: { maxTasks: 2 }, check({ m, bot }) {
+    ck('2 tâches faites malgré « occupé »', bot.stats.done === 2, 'faites=' + bot.stats.done);
+    ck('« occupé » vu 2 fois', m.count('verify-busy') === 2);
+    forbidden(m);
+  } });
+  await scenario('Chrome réel — profil indisponible → annulation puis suite', { view: NARROW, mock: { unavailable: ['f1'] }, bot: { maxTasks: 2 }, check({ m, bot }) {
+    ck('1 tâche annulée', bot.stats.cancelled === 1 && m.count('cancel') === 1, 'annulées=' + bot.stats.cancelled);
+    ck('2 tâches faites après', bot.stats.done === 2, 'faites=' + bot.stats.done);
+    forbidden(m);
+  } });
+  await scenario('Chrome réel — tâche déjà en cours (bandeau « Continuer »)', { view: NARROW, mock: { preRunning: 3 }, bot: { maxTasks: 1 }, check({ m, bot }) {
+    ck('tâche reprise et faite', bot.stats.done === 1 && m.S.igFollowed.has('f1'), 'faites=' + bot.stats.done);
+    ck('pas de nouveau « Commencer »', m.count('start') === 0);
+    forbidden(m);
+  } });
+  await scenario('Chrome réel — connexion Instagram demandée : le bot attend puis continue', { view: NARROW, mock: { igLogin: true }, bot: { maxTasks: 1 }, during({ m }) { setTimeout(() => m.setLogin(true), 3500); }, check({ m, bot }) {
+    ck('1 tâche faite après connexion', bot.stats.done === 1, 'faites=' + bot.stats.done);
+    ck('le bot a signalé l’attente de connexion', bot.journal.length > 0);
+    forbidden(m);
+  } });
+
+  // ---- Cloudflare : verification sur PR.SOCIAL
+  await scenario('Chrome réel — vérification Cloudflare : le bot ne touche à rien puis reprend', { view: NARROW, mock: { cf: true }, bot: { maxTasks: 1 },
+    during({ m, bot }) { setTimeout(() => m.setCf(false), 5000); }, check({ m, bot, a }) {
+      ck('aucun clic du bot sur l’écran Cloudflare', m.count('CF-CLICKED') === 0);
+      ck('aucun script injecté dans la page Cloudflare', m.count('CF-INJECTED') === 0);
+      ck('Cloudflare signalé dans le journal', bot.journal.some(l => l.indexOf('Cloudflare') >= 0 && l.indexOf('attend') >= 0));
+      ck('reprise signalée après validation', bot.journal.some(l => l.indexOf('vérification passée') >= 0));
+      ck('1 tâche faite après la validation', bot.stats.done === 1, 'faites=' + bot.stats.done);
+      ck('détecté au moins une fois par l’adaptateur', a.cfSeen >= 1, 'cf=' + a.cfSeen);
+      forbidden(m);
+    } });
+
+  // ---- reglages comme l'APK : ecart, pause, limite du jour (horloge virtuelle : mesure exacte)
+  {
+    const t = [];
+    await scenario('Écart entre tâches (3 s) et pause toutes les 2 tâches (20 s)', { view: WIDE, cursor: false, bot: { maxTasks: 3, minGap: 3, maxGap: 3, pauseEvery: 2, pauseMin: 20, pauseMax: 20, onTaskDone: x => t.push(bot0.now()) }, check({ bot }) {
+      ck('3 tâches faites', bot.stats.done === 3 && t.length === 3, 'faites=' + bot.stats.done);
+      const g1 = t[1] - t[0], g2 = t[2] - t[1];
+      ck('écart ≥ 3 s entre la tâche 1 et 2 (mesuré ' + Math.round(g1 / 1000) + ' s)', g1 >= 3000);
+      ck('pause ≥ 20 s après la 2e tâche (mesuré ' + Math.round(g2 / 1000) + ' s)', g2 >= 20000);
+      ck('journal : pause de protection annoncée', bot.journal.some(l => l.indexOf('Pause de protection') >= 0));
+    }, during({ bot }) { bot0 = bot; } });
+  }
+  await scenario('Limite quotidienne : 5 par jour, 4 déjà faites', { view: NARROW, cursor: false, bot: { maxPerDay: 5, dayDone: 4 }, check({ m, bot }) {
+    ck('1 seule tâche faite puis arrêt', bot.stats.done === 1 && !bot.running, 'faites=' + bot.stats.done);
+    ck('message « Limite quotidienne »', bot.status.indexOf('Limite quotidienne') >= 0, bot.status);
+    ck('compteur du jour = 5', bot.dayDone === 5);
+    forbidden(m);
+  } });
+
+  await scenario('Mode test : le bot va jusqu\u2019à « Vérifier » mais ne le touche pas', { view: NARROW, cursor: false, bot: { testMode: true }, check({ m, bot }) {
+    ck('arrêt avec le message « Mode test »', !bot.running && bot.status.indexOf('Mode test') >= 0, bot.status);
+    ck('l\u2019action Instagram a bien eu lieu (suivi ou aimé)', m.count('follow') + m.count('like') === 1, m.count('follow') + '/' + m.count('like'));
+    ck('« Vérifier » JAMAIS envoyé', m.count('verify') === 0 && m.count('next') === 0);
+    ck('aucune tâche comptée comme faite', bot.stats.done === 0);
+    forbidden(m);
+  } });
+
+  // ---- incidents Chrome
+  await scenario('Chrome fermé en cours de route : le bot s’arrête avec un message clair', { view: NARROW, cursor: false, bot: { maxTasks: 5 }, during({ mgr }) { setTimeout(() => mgr.quitBrowser(), 4500); }, check({ bot }) {
+    ck('le bot est arrêté', !bot.running);
+    ck('message explicite sur Chrome', /Chrome|connexion/i.test(bot.status), bot.status);
+    ck('arrêt rapide (pas 10 erreurs de suite)', bot.stats.errors <= 2, 'erreurs=' + bot.stats.errors);
+  } });
+  await scenario('Onglet Instagram fermé par l’utilisateur : le bot le rouvre', { view: NARROW, cursor: false, bot: { maxTasks: 1 }, during({ mgr }) { setTimeout(async () => { try { await mgr.client.send('Target.closeTarget', { targetId: mgr.tabs.ig.targetId }); } catch (e) { /* ignore */ } }, 300); }, check({ m, bot }) {
+    ck('tâche faite malgré l’onglet fermé', bot.stats.done === 1 && m.S.igFollowed.has('f1'), 'faites=' + bot.stats.done + ' ev=' + JSON.stringify(m.events.filter(e => /ig-visit|follow/.test(e.type))));
+    forbidden(m);
+  } });
+  await scenario('Licence inactive : aucune commande n’est envoyée au navigateur', { view: NARROW, gate: () => 'Licence requise : collez votre jeton', bot: { maxTasks: 1 }, check({ m, bot, a }) {
+    ck('le bot s’arrête avec le message de licence', !bot.running && /Licence/.test(bot.status), bot.status);
+    ck('aucune tâche commencée', m.count('start') === 0 && bot.stats.done === 0);
+    ck('aucun clic envoyé', a.clicksLog.length === 0);
+  } });
+
+  console.log(`\nPR Bot PC (Chrome réel / CDP) : ${pass} vérifications, ${fail} échec(s)`);
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });
+var bot0;

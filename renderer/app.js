@@ -1,270 +1,395 @@
-/* TurboPR PC : interface. Le robot tourne dans le processus principal (il pilote VOTRE navigateur) ; ici : commandes, réglages, licence, journal. */
+/* TurboPR PC : interface (transport, séquence, canaux, réglages, licence, statistiques).
+ * Le « cerveau » (core/bot.js) tourne ici ; en mode Chrome il pilote le vrai navigateur par IPC -> processus principal -> DevTools. */
 (function () {
   'use strict';
-  var api = window.prbot;
   var $ = function (id) { return document.getElementById(id); };
-  var PH = ['TÂCHE', 'COMMENCÉ', 'LIEN', 'VÉRIFICATION', 'SUIVANTE'];
-  var KIND = { 1: 'Abonnement', 2: 'J’aime', 3: 'Commentaire' };
-  var SPEED = ['Prudent', 'Normal', 'Rapide', 'Turbo', 'Ultra Pro'];
-  var S = {}, DEF = {}, last = null, lic = null, lines = [], seen = null, energy = 0, running = false, saveT = null, pending = {};
+  var api = window.prbot || null;
+  var Pf = window.PRPrefs, R = window.PRRules, PH = window.PRBot.PHASES;
 
-  // ------------------------------------------------------------ utilitaires
-  function toast(t) { var e = $('toast'); e.textContent = t; e.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(function () { e.className = ''; }, 3600); }
-  function hhmm() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); }
-  function beep(freqs) {
-    if (!S.sound) return;
-    try {
-      var A = window.AudioContext || window.webkitAudioContext, c = new A(), t = c.currentTime;
-      freqs.forEach(function (f, i) {
-        var o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t + i * 0.16);
-        g.gain.exponentialRampToValueAtTime(0.18, t + i * 0.16 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.16 + 0.15);
-        o.connect(g); g.connect(c.destination); o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.16);
-      });
-      setTimeout(function () { try { c.close(); } catch (e) { /* ignore */ } }, 900);
-    } catch (e) { /* pas de son */ }
-  }
-  function save(patch) {                       // enregistre (regroupé) et laisse le processus principal corriger / répercuter
-    Object.keys(patch).forEach(function (k) { S[k] = patch[k]; pending[k] = patch[k]; });
-    clearTimeout(saveT);
-    saveT = setTimeout(function () { var p = pending; pending = {}; api.saveSettings(p).then(function (s) { if (s) applySettings(s, true); }); }, 220);
-  }
+  function safeStorage() { try { var s = window.localStorage; s.setItem('__t', '1'); s.removeItem('__t'); return s; } catch (e) { return new Pf.MemStorage(); } }
+  var storage = safeStorage(), store = new Pf.Store(storage), stats = new Pf.Stats(storage);
 
-  // ------------------------------------------------------------ onglets
-  function tab(name) {
-    document.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('on', t.id === 'tab-' + name); });
-    document.querySelectorAll('.nav').forEach(function (n) { n.classList.toggle('on', n.getAttribute('data-tab') === name); });
-    if (name === 'journal') { var lb = $('logbox'); lb.scrollTop = lb.scrollHeight; }
-  }
-  document.querySelectorAll('.nav').forEach(function (n) { n.onclick = function () { tab(n.getAttribute('data-tab')); }; });
-  document.querySelectorAll('[data-goto]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); tab(a.getAttribute('data-goto')); }; });
-  document.querySelectorAll('[data-contact]').forEach(function (b) { b.onclick = function () { contact(b.getAttribute('data-contact')); }; });
+  var bot = null, adapter = null, wv = { pr: null, ig: null }, previewTab = 'pr', chromeSt = null, licInfo = null;
+  var uiLog = [], lastCounts = { c: 0, s: 0 }, lastLogLen = 0, activity = 0, busyShot = false, starting = false, view = 'bot';
+  var P = function () { return store.all(); };
+  var HINT = 'Cliquez sur « Ouvrir Chrome », connectez-vous à PR.SOCIAL (et validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».';
 
-  // ------------------------------------------------------------ potentiomètres
-  var NS = 'http://www.w3.org/2000/svg';
-  function arc(r, a0, a1) {
-    var p = function (a) { var t = (a - 90) * Math.PI / 180; return (50 + r * Math.cos(t)).toFixed(2) + ' ' + (50 + r * Math.sin(t)).toFixed(2); };
-    return 'M' + p(a0) + ' A' + r + ' ' + r + ' 0 ' + (a1 - a0 > 180 ? 1 : 0) + ' 1 ' + p(a1);
+  function ts() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); }
+  function logLine(m) { if (bot && bot.running) bot.log(m); else { uiLog.push(ts() + '  ' + m); if (uiLog.length > 200) uiLog.shift(); renderLogs(bot ? bot.journal.slice(-200) : uiLog); } }
+  function say(id, text, cls) { var e = $(id); e.textContent = text || ''; e.className = (e.className.replace(/\b(ok|bad)\b/g, '').trim() + (cls ? ' ' + cls : '')).trim(); }
+
+  // ================================================================ navigation
+  var VIEWS = { bot: null, settings: 'vSettings', license: 'vLicense', stats: 'vStats', log: 'vLog' };
+  function showView(name) {
+    view = name;
+    Object.keys(VIEWS).forEach(function (k) { if (VIEWS[k]) $(VIEWS[k]).hidden = (k !== name); });
+    Array.prototype.forEach.call(document.querySelectorAll('#nav button'), function (b) { b.classList.toggle('on', b.getAttribute('data-view') === name); });
+    if (name === 'stats') renderStats();
+    if (name === 'license') refreshLicense();
+    if (name === 'log') { var lb = $('logBox'); lb.scrollTop = lb.scrollHeight; }
   }
-  var knobs = {};
-  function makeKnob(box) {
-    var key = box.getAttribute('data-key'), min = +box.getAttribute('data-min'), max = +box.getAttribute('data-max'), fmt = box.getAttribute('data-fmt');
-    var unit = box.getAttribute('data-unit') || '', zero = box.getAttribute('data-zero'), suffix = box.getAttribute('data-suffix') || '', label = box.getAttribute('data-label') || 'Vitesse';
-    var discrete = max - min <= 10, logScale = max - min > 200;
-    var k = { key: key, v: min };
-    function toPos(v) { var x = (v - min) / (max - min); return logScale ? Math.log(1 + (v - min)) / Math.log(1 + (max - min)) : x; }
-    function fromPos(p) { p = Math.max(0, Math.min(1, p)); return Math.round(min + (logScale ? Math.exp(p * Math.log(1 + (max - min))) - 1 : p * (max - min))); }
-    function text(v) { if (fmt === 'speed') return SPEED[v - 1] || v; if (zero && v === 0) return zero; return v + (unit ? ' ' + unit : '') + suffix; }
-    box.innerHTML = '<div class="knob" tabindex="0" role="slider"></div><div class="rd"></div><div class="nm"></div><input type="number" aria-label="">';
-    var kn = box.firstChild, rd = box.querySelector('.rd'), nm = box.querySelector('.nm'), inp = box.querySelector('input');
-    nm.textContent = label; inp.min = min; inp.max = max; inp.setAttribute('aria-label', label);
-    if (fmt === 'speed') { inp.style.display = 'none'; }
-    var svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 100 100');
-    svg.innerHTML = '<path class="trk" fill="none" stroke-width="7" stroke-linecap="round" d="' + arc(40, -135, 135) + '"/><path class="val" fill="none" stroke-width="7" stroke-linecap="round"/>'
-      + '<circle class="cap" cx="50" cy="50" r="29" stroke-width="2"/><line class="ptr" x1="50" y1="50" x2="50" y2="28" stroke-width="3.5" stroke-linecap="round"/>';
-    kn.appendChild(svg);
-    var val = svg.querySelector('.val'), ptr = svg.querySelector('.ptr');
-    kn.setAttribute('aria-label', label); kn.setAttribute('aria-valuemin', min); kn.setAttribute('aria-valuemax', max);
-    function paintK() {
-      var a = -135 + 270 * toPos(k.v);
-      val.setAttribute('d', a <= -134.5 ? '' : arc(40, -135, a)); ptr.setAttribute('transform', 'rotate(' + a + ' 50 50)');
-      rd.textContent = text(k.v); inp.value = k.v; kn.setAttribute('aria-valuenow', k.v); kn.setAttribute('aria-valuetext', text(k.v));
-    }
-    k.set = function (v, user) {
-      v = Math.max(min, Math.min(max, Math.round(+v)));
-      if (!isFinite(v)) v = min;
-      if (v === k.v && !user) return;
-      var ch = v !== k.v; k.v = v; paintK(); if (user && ch) { var p = {}; p[key] = v; save(p); }
+  Array.prototype.forEach.call(document.querySelectorAll('#nav button'), function (b) { b.onclick = function () { showView(b.getAttribute('data-view')); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (b) { b.onclick = function () { showView('bot'); }; });
+  $('licChip').onclick = function () { showView('license'); };
+  $('bLogMore').onclick = function () { showView('log'); };
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && view !== 'bot') showView('bot'); });
+
+  // ================================================================ apparence
+  function applySkin() {
+    var s = P().skin;
+    document.documentElement.setAttribute('data-skin', s);
+    $('bSkinT').textContent = s === 'gamer' ? 'Mode pro' : 'Mode gamer';
+    Array.prototype.forEach.call(document.querySelectorAll('#sSkin button'), function (b) { b.classList.toggle('on', b.getAttribute('data-skin') === s); });
+  }
+  $('bSkin').onclick = function () { store.set({ skin: P().skin === 'gamer' ? 'pro' : 'gamer' }); applySkin(); };
+  Array.prototype.forEach.call(document.querySelectorAll('#sSkin button'), function (b) { b.onclick = function () { store.set({ skin: b.getAttribute('data-skin') }); applySkin(); }; });
+
+  // ================================================================ réglages (mêmes que l'APK)
+  var NUM = { sMinGap: 'minGap', sMaxGap: 'maxGap', sPauseEvery: 'pauseEvery', sPauseMin: 'pauseMin', sPauseMax: 'pauseMax', sMaxDay: 'maxPerDay', sPort: 'port' };
+  var CHK = { sNetIg: 'netIg', sKindFollow: 'kindFollow', sKindLike: 'kindLike', sCursor: 'cursor', sPreview: 'preview', sNotif: 'notif', sTest: 'testMode', rkFollow: 'kindFollow', rkLike: 'kindLike' };
+
+  function fillSettings() {
+    var p = P(), id;
+    for (id in NUM) $(id).value = p[NUM[id]];
+    for (id in CHK) $(id).checked = !!p[CHK[id]];
+    $('sBrowser').value = p.browserPath;
+    renderKnob();
+    Array.prototype.forEach.call(document.querySelectorAll('#sMode button'), function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === p.mode); });
+    applyMode();
+  }
+  function onSetting(patch) { store.set(patch); fillSettings(); applyLive(); paintPrep(); paintDay(); }
+  Object.keys(NUM).forEach(function (id) { $(id).onchange = function () { var o = {}; o[NUM[id]] = $(id).value; onSetting(o); }; });
+  Object.keys(CHK).forEach(function (id) { $(id).onchange = function () { var o = {}; o[CHK[id]] = $(id).checked; onSetting(o); }; });
+  $('sBrowser').onchange = function () { onSetting({ browserPath: $('sBrowser').value }); };
+  Array.prototype.forEach.call(document.querySelectorAll('#sMode button'), function (b) {
+    b.onclick = function () {
+      if (bot && bot.running) { logLine('Arrêtez le robot avant de changer de navigateur'); return; }
+      onSetting({ mode: b.getAttribute('data-mode') });
     };
-    // glisser (vertical), molette, clavier, saisie
-    var y0 = 0, p0 = 0, drag = false;
-    kn.addEventListener('pointerdown', function (e) { drag = true; y0 = e.clientY; p0 = toPos(k.v); kn.setPointerCapture(e.pointerId); kn.focus(); e.preventDefault(); });
-    kn.addEventListener('pointermove', function (e) { if (!drag) return; var d = (y0 - e.clientY) / (e.shiftKey ? 700 : 190); k.set(discrete ? Math.round(fromPos(p0 + d) * 1) : fromPos(p0 + d), true); });
-    kn.addEventListener('pointerup', function () { drag = false; }); kn.addEventListener('pointercancel', function () { drag = false; });
-    kn.addEventListener('wheel', function (e) { e.preventDefault(); var dir = e.deltaY < 0 ? 1 : -1, step = discrete ? 1 : Math.max(1, Math.round(Math.abs(k.v) * 0.05)); k.set(k.v + dir * step, true); }, { passive: false });
-    kn.addEventListener('keydown', function (e) {
-      var m = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
-      if (m) { e.preventDefault(); k.set(k.v + m, true); } else if (e.key === 'Home') { e.preventDefault(); k.set(min, true); } else if (e.key === 'End') { e.preventDefault(); k.set(max, true); }
-    });
-    kn.addEventListener('dblclick', function () { inp.focus(); inp.select(); });
-    inp.addEventListener('change', function () { k.set(inp.value, true); });
-    paintK();
-    knobs[key] = k;
-  }
-  document.querySelectorAll('.knobbox').forEach(makeKnob);
-
-  // ------------------------------------------------------------ réglages
-  function applySettings(s, fromMain) {
-    S = s || S;
-    Object.keys(knobs).forEach(function (k) { if (S[k] != null && !(k in pending)) knobs[k].set(S[k], false); });
-    var pf = $('oFollow'), pl = $('oLike');
-    pf.setAttribute('aria-pressed', String(!!S.kindFollow)); pl.setAttribute('aria-pressed', String(!!S.kindLike));
-    $('oCursor').checked = !!S.cursor; $('oOnTop').checked = !!S.onTop; $('oSound').checked = !!S.sound;
-    $('oBrowser').value = S.browser || 'auto'; $('oTheme').value = S.theme || 'gamer';
-    document.documentElement.setAttribute('data-theme', S.theme || 'gamer');
-    $('lSpeed').textContent = SPEED[(S.speed || 2) - 1];
-  }
-  [['oFollow', 'kindFollow'], ['oLike', 'kindLike']].forEach(function (p) {
-    $(p[0]).onclick = function () { var v = $(p[0]).getAttribute('aria-pressed') !== 'true'; $(p[0]).setAttribute('aria-pressed', String(v)); var o = {}; o[p[1]] = v; save(o); };
   });
-  [['oCursor', 'cursor'], ['oOnTop', 'onTop'], ['oSound', 'sound']].forEach(function (p) { $(p[0]).onchange = function () { var o = {}; o[p[1]] = $(p[0]).checked; save(o); }; });
-  $('oBrowser').onchange = function () { save({ browser: $('oBrowser').value }); };
-  $('oTheme').onchange = function () { document.documentElement.setAttribute('data-theme', $('oTheme').value); save({ theme: $('oTheme').value }); };
-  $('bReset').onclick = function () { api.saveSettings(DEF).then(function (s) { pending = {}; applySettings(s); toast('Valeurs par défaut rétablies'); }); };
+  $('bReset').onclick = function () { var keep = { skin: P().skin }; store.reset(); store.set(keep); fillSettings(); applyLive(); };
 
-  // ------------------------------------------------------------ séquenceur / compteurs
-  $('phases').innerHTML = PH.map(function (p, i) { return '<div class="ph-pad" id="ph' + i + '">' + p + '</div>'; }).join('');
-  function vu(id, v, tot) { $(id).style.width = Math.min(100, Math.round(v * 100 / Math.max(10, tot))) + '%'; }
+  /** Réglages modifiés pendant que le robot tourne : appliqués tout de suite. */
+  function applyLive() {
+    if (!bot || !bot.running) return;
+    var o = Pf.botOptions(P(), 0); delete o.dayDone;
+    Object.keys(o).forEach(function (k) { bot.o[k] = o[k]; });
+    bot.o.testMode = P().testMode;
+    if (adapter) adapter.cursor = P().cursor;
+  }
+
+  // ---- bouton rotatif de vitesse
+  function renderKnob() {
+    var l = P().speed, k = $('kSpeed');
+    k.firstElementChild.style.setProperty('--a', (-120 + (l - 1) * 60) + 'deg');
+    k.setAttribute('aria-valuenow', l); k.setAttribute('aria-valuetext', Pf.speedName(l));
+    $('kName').textContent = Pf.speedName(l); $('kFactor').textContent = '×' + String(Pf.speedFactor(l).toFixed(2)).replace(/0$/, '').replace('.', ',');
+    Array.prototype.forEach.call($('lvls').children, function (b, i) { b.classList.toggle('on', i + 1 === l); });
+  }
+  function setSpeed(v) { v = Math.max(1, Math.min(5, v)); if (v !== P().speed) onSetting({ speed: v }); }
+  (function knob() {
+    var k = $('kSpeed'), lv = $('lvls'), drag = false, y0 = 0, l0 = 2;
+    Pf.SPEED_NAMES.forEach(function (n, i) { var b = document.createElement('button'); b.textContent = n; b.onclick = function () { setSpeed(i + 1); }; lv.appendChild(b); });
+    k.addEventListener('pointerdown', function (e) { drag = true; y0 = e.clientY; l0 = P().speed; try { k.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } });
+    k.addEventListener('pointermove', function (e) { if (drag) setSpeed(l0 + Math.round((y0 - e.clientY) / 22)); });
+    ['pointerup', 'pointercancel'].forEach(function (n) { k.addEventListener(n, function () { drag = false; }); });
+    k.addEventListener('wheel', function (e) { e.preventDefault(); setSpeed(P().speed + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+    k.addEventListener('keydown', function (e) {
+      var m = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 };
+      if (m[e.key]) { e.preventDefault(); setSpeed(P().speed + m[e.key]); } else if (e.key === 'Home') setSpeed(1); else if (e.key === 'End') setSpeed(5);
+    });
+  })();
+
+  // ================================================================ séquence, compteurs, console
+  var seq = $('seq');
+  PH.forEach(function (p, i) { var d = document.createElement('div'); d.className = 'step'; d.setAttribute('data-n', i + 1); d.textContent = p === 'VÉRIFICATION' ? 'VÉRIF.' : p; d.title = p; d.id = 'st' + i; seq.appendChild(d); });
+  var vuL = $('vuL'), vuR = $('vuR');
+  for (var q = 0; q < 16; q++) { vuL.appendChild(document.createElement('i')); vuR.appendChild(document.createElement('i')); }
+
+  function renderLogs(lines) {
+    var txt = lines.join('\n');
+    [['logBox', txt], ['conBox', lines.slice(-9).join('\n')]].forEach(function (a) {
+      var b = $(a[0]), atEnd = b.scrollTop + b.clientHeight >= b.scrollHeight - 30;
+      b.textContent = a[1]; if (atEnd) b.scrollTop = b.scrollHeight;
+    });
+  }
+  function paintDay() {
+    var p = P(), n = stats.doneToday();
+    $('lcdDay').textContent = p.maxPerDay > 0 ? n + ' / ' + p.maxPerDay : String(n);
+    var goal = p.maxPerDay > 0 ? p.maxPerDay : 50, t7 = stats.total7()[0];
+    $('gGoal').textContent = 'objectif du jour : ' + n + ' / ' + goal;
+    $('gLevel').textContent = 1 + Math.floor(t7 / 25); $('gXp').style.width = Math.round((t7 % 25) / 25 * 100) + '%';
+  }
   function paint(st) {
-    var was = running, ph = last ? last.phase : -1;
-    last = st; running = !!st.running;
-    for (var i = 0; i < PH.length; i++) $('ph' + i).className = 'ph-pad' + (st.running && i === st.phase ? ' on' : (st.running && i < st.phase ? ' done' : ''));
-    if (st.running && st.phase !== ph) energy = Math.min(3, energy + 1.2);
-    $('lStatus').textContent = st.status; $('lStatus').title = st.status;
-    var t = st.stats, tot = t.done + t.cancelled + t.skipped + t.errors;
-    $('cDone').textContent = t.done; $('cCancel').textContent = t.cancelled; $('cSkip').textContent = t.skipped; $('cErr').textContent = t.errors;
-    vu('vuDone', t.done, tot); vu('vuCancel', t.cancelled, tot); vu('vuSkip', t.skipped, tot); vu('vuErr', t.errors, tot);
-    if (st.today != null) $('lToday').textContent = st.today;
-    if (st.total != null) $('lTotal').textContent = st.total;
-    $('bStart').disabled = st.running; $('bStart').classList.toggle('run', st.running);
-    $('bPause').disabled = !st.running; $('bStop').disabled = !st.running;
+    PH.forEach(function (_p, i) { $('st' + i).className = 'step' + (st.running && i === st.phase ? ' on' : (st.running && i < st.phase ? ' done' : '')); });
+    $('ph').style.width = st.running ? Math.round((st.phase + 1) / PH.length * 100) + '%' : '0%';
+    $('lcdStatus').textContent = st.status; $('lcdStatus').title = st.status;
+    $('lcdSession').textContent = st.sessionDone; $('gCombo').textContent = st.sessionDone;
+    $('lcdGap').textContent = st.gapLeft > 0 ? Math.ceil(st.gapLeft / 1000) + ' s' : '—';
+    $('bStart').disabled = st.running || starting; $('bPause').disabled = !st.running; $('bStop').disabled = !st.running;
     $('bPauseT').textContent = st.paused ? 'Reprendre' : 'Pause';
-    $('ledRun').className = 'led' + (st.running ? (st.paused ? ' warn' : ' run') : '');
-    $('seqTask').textContent = st.task ? (KIND[st.task.kind] || 'Tâche') + (st.task.handle ? ' · @' + st.task.handle : '') : (st.running ? 'en attente d’une tâche' : 'aucune tâche');
-    $('fStat').textContent = st.running ? (st.paused ? 'Robot en pause' : 'Robot en marche') : 'Robot arrêté';
-    $('ledFoot').className = 'led' + (st.running ? (st.paused ? ' warn' : ' run') : '');
-    ingest(st.journal || []);
-    steps();
-    if (was && !st.running) beep([660, 440]);
+    var t = st.task;
+    $('tkKind').textContent = t ? (t.kind === 1 ? 'ABONNEMENT' : t.kind === 2 ? "J'AIME" : t.kind === 3 ? 'COMMENTAIRE' : 'TÂCHE') : '—'; $('tkKind').setAttribute('data-k', t ? t.kind : 0);
+    $('tkText').textContent = t ? (t.handle ? '@' + String(t.handle).replace(/^@/, '') : 'en cours…') + (t.net ? ' · ' + t.net : '') : (st.running ? 'Recherche d’une tâche…' : 'Aucune tâche en cours');
+    var cf = $('cfBanner'); cf.hidden = !st.cf;
+    if (st.cf) $('cfText').textContent = st.cf === 'blocked' ? 'Accès refusé par Cloudflare : changez de réseau ou attendez, puis rechargez la page dans Chrome.' : 'Vérification de sécurité en cours : validez-la dans la fenêtre Chrome, le robot attend.';
+    // statistiques par jour (annulées / ignorées : différence depuis la dernière mise à jour)
+    if (st.stats.cancelled > lastCounts.c) stats.add(Pf.ST.CANCEL, st.stats.cancelled - lastCounts.c);
+    if (st.stats.skipped > lastCounts.s) stats.add(Pf.ST.SKIP, st.stats.skipped - lastCounts.s);
+    lastCounts = { c: st.stats.cancelled, s: st.stats.skipped };
+    if (st.journal.length !== lastLogLen) { activity = Math.min(1, activity + 0.6); lastLogLen = st.journal.length; }
+    renderLogs(st.journal); paintDay();
   }
-  function ingest(j) {
-    if (!j.length) return;
-    var i = seen ? j.lastIndexOf(seen) : -1, from = i + 1;
-    if (seen && i < 0) from = Math.max(0, j.length - 30);
-    for (var k = from; k < j.length; k++) { lines.push(j[k]); energy = Math.min(3, energy + 0.5); }
-    seen = j[j.length - 1];
-    flush();
-  }
-  function note(t) { lines.push(hhmm() + '  ' + t); energy = Math.min(3, energy + 0.5); flush(); }
-  function flush() {
-    if (lines.length > 1500) lines.splice(0, lines.length - 1500);
-    var lb = $('logbox'), atEnd = lb.scrollTop + lb.clientHeight >= lb.scrollHeight - 30;
-    lb.textContent = lines.join('\n'); if (atEnd) lb.scrollTop = lb.scrollHeight;
-    var mn = $('miniLog'); mn.textContent = lines.slice(-7).join('\n'); mn.scrollTop = mn.scrollHeight;
-  }
-  $('bClear').onclick = function () { lines = []; flush(); };
-  $('bCopy').onclick = function () { api.copy(lines.join('\n')); $('bCopy').textContent = 'Copié ✔'; setTimeout(function () { $('bCopy').textContent = 'Copier'; }, 1200); };
+  function onTaskDone(t) { stats.done(t && t.kind); paintDay(); }
 
-  // ------------------------------------------------------------ commandes
-  $('bStart').onclick = function () {
-    if (!S.kindFollow && !S.kindLike) { toast('Cochez « Abonnement » ou « J’aime » dans le rack.'); return; }
-    $('lStatus').textContent = 'Connexion au navigateur…';
-    api.start().then(function (r) {
-      if (r && !r.ok) {
-        $('lStatus').textContent = r.message; toast(r.message); note(r.message); beep([300, 300]);
-        if (r.needLicense) tab('licence');
+  // ---- afficheur d'activité (décoratif : il monte à chaque ligne du journal)
+  setInterval(function () {
+    if (view !== 'bot') return;
+    var run = !!(bot && bot.running);
+    activity = Math.max(0, activity * 0.9 - 0.01);
+    var base = run ? 0.12 : 0;
+    [vuL, vuR].forEach(function (m) {
+      var lv = Math.round(Math.min(1, base + activity * (0.75 + Math.random() * 0.5)) * 16);
+      Array.prototype.forEach.call(m.children, function (c, i) { c.className = i < lv ? 'on' + (i > 12 ? ' h' : i > 8 ? ' m' : '') : ''; });
+    });
+  }, 110);
+
+  // ================================================================ lancer / pause / arrêter
+  async function start() {
+    if (starting || (bot && bot.running)) return;
+    var p = P();
+    if (!p.netIg || (!p.kindFollow && !p.kindLike)) { $('lcdStatus').textContent = 'Cochez au moins « Abonnement » ou « J\'aime »'; return; }
+    starting = true; $('bStart').disabled = true;
+    try {
+      var li = await refreshLicense();
+      if (!li || !li.active) { showView('license'); say('tokenMsg', li ? li.text : 'Licence indisponible', 'bad'); return; }
+      if (p.mode === 'integrated') {
+        ensureWebviews();
+        adapter = new window.ElectronAdapter(wv, { show: showStage }, api, { cursor: p.cursor });
+      } else {
+        if (!api) { $('lcdStatus').textContent = 'Fonction disponible seulement dans l’application'; return; }
+        if (!chromeSt || !chromeSt.connected) { await openChrome(true); }
+        adapter = new window.ChromeAdapter(api.chrome.io, { cursor: p.cursor, ui: { show: showStage } });
       }
+      var o = Pf.botOptions(p, stats.doneToday());
+      bot = new window.PRBot.Bot(adapter, Object.assign(o, { testMode: p.testMode, onUpdate: paint, onTaskDone: onTaskDone }, window.__prbotTestOpts || {}));   // __prbotTestOpts : reserve aux tests (faux sites)
+      lastCounts = { c: 0, s: 0 }; lastLogLen = 0;
+      showView('bot');
+      var run = bot.run(); starting = false;
+      await run; ended();
+    } catch (e) {
+      $('lcdStatus').textContent = e && e.message ? e.message : String(e);
+      logLine('Erreur : ' + (e && e.message ? e.message : e));
+    } finally { starting = false; if (bot) paint(bot.state()); else $('bStart').disabled = false; }
+  }
+  function ended() {
+    if (!bot) return;
+    paint(bot.state());
+    if (P().notif && api && api.app) api.app.notify('TurboPR PC', bot.status).catch(function () { /* ignore */ });
+  }
+  $('bStart').onclick = start;
+  $('bPause').onclick = function () { if (!bot) return; if (bot.paused) bot.resume(); else bot.pause(); paint(bot.state()); };
+  $('bStop').onclick = function () { if (bot) { bot.stop('Arrêté par l’utilisateur'); paint(bot.state()); } };
+
+  // ================================================================ navigateur : Chrome réel (par défaut) ou fenêtres intégrées
+  function cfg() { var p = P(); return { port: p.port, browserPath: p.browserPath }; }
+  function applyMode() {
+    var integ = P().mode === 'integrated';
+    $('chromeRow').hidden = integ;
+    $('pvChrome').hidden = integ;
+    $('pvNote').textContent = integ ? 'Fenêtres intégrées' : 'Aperçu en direct';
+    if (integ) ensureWebviews();
+    ['pr', 'ig'].forEach(function (k) { if (wv[k]) wv[k].style.display = integ ? '' : 'none'; });
+    if (integ) { $('pvEmpty').hidden = true; $('pvImg').hidden = true; } else { updatePreviewBox(); }
+    say('chromeMsg', integ ? 'Fenêtre intégrée : Cloudflare peut bloquer la connexion à PR.SOCIAL. Utilisez plutôt le mode Chrome.' : HINT);
+  }
+  function ensureWebviews() {
+    if (wv.pr) return;
+    var sb = $('stageBody');
+    [['pr', 'https://pr.social/tasks', 'persist:prsocial'], ['ig', 'https://www.instagram.com/', 'persist:instagram']].forEach(function (a) {
+      var e = document.createElement('webview');
+      e.setAttribute('src', a[1]); e.setAttribute('partition', a[2]); e.setAttribute('allowpopups', '');
+      e.className = a[0] === previewTab ? '' : 'hide'; sb.appendChild(e); wv[a[0]] = e;
     });
-  };
-  $('bPause').onclick = function () { if (last && last.paused) api.resume(); else api.pause(); };
-  $('bStop').onclick = function () { api.stop(); };
-  $('bOpen').onclick = function () {
-    $('bOpen').disabled = true;
-    api.openBrowser().then(function (r) { toast(r.message); note(r.message); $('bOpen').disabled = false; refreshBrowser(); });
-  };
-
-  // ------------------------------------------------------------ navigateur
-  var brUp = false, brFound = '';
-  function refreshBrowser() {
-    return api.browserStatus().then(function (b) { brUp = !!b.up; brFound = b.found || ''; paintBrowser(); });
+    $('pvEmpty').hidden = true; $('pvImg').hidden = true;
   }
-  function paintBrowser() {
-    $('ledBr').className = 'led' + (brUp ? ' ok' : (brFound ? ' warn' : ' bad')); $('ledBr2').className = $('ledBr').className;
-    $('brTxt').textContent = brUp ? 'navigateur ouvert' : (brFound ? brFound + ' prêt' : 'aucun navigateur');
-    $('chipBr').title = brUp ? 'Navigateur ouvert : le robot peut s’y connecter' : (brFound ? 'Navigateur trouvé : ' + brFound : 'Installez Chrome, Edge ou Brave');
-    $('s1').className = 'stp' + (brUp ? ' done' : ' now'); $('s2').className = 'stp' + (brUp ? ' now' : ''); $('s3').className = 'stp' + (running ? ' done' : '');
+  function showStage(tab) {
+    previewTab = tab;
+    $('tPr').classList.toggle('on', tab === 'pr'); $('tIg').classList.toggle('on', tab === 'ig');
+    if (wv.pr) { wv.pr.className = tab === 'pr' ? '' : 'hide'; wv.ig.className = tab === 'ig' ? '' : 'hide'; }
+    shot(true);
   }
-  function steps() { $('s3').className = 'stp' + (running ? ' done' : (brUp ? ' now' : '')); }
+  $('tPr').onclick = function () { showStage('pr'); if (P().mode === 'chrome' && chromeSt && chromeSt.connected) api.chrome.io.activate('pr').catch(function () { /* ignore */ }); };
+  $('tIg').onclick = function () { showStage('ig'); if (P().mode === 'chrome' && chromeSt && chromeSt.connected) api.chrome.io.activate('ig').catch(function () { /* ignore */ }); };
 
-  // ------------------------------------------------------------ licence / contact
-  function renderLicense(i) {
-    lic = i;
-    var cls = i.active ? 'ok' : (i.status === 2 || i.status === 3 || i.status === 5 ? 'bad' : 'warn');
-    $('licStat').className = 'licstat ' + cls; $('licStat').textContent = i.text;
-    $('devCode').textContent = i.deviceCode;
-    $('ledLic').className = 'led' + (i.active ? ' ok' : ' bad'); $('ledLic2').className = $('ledLic').className;
-    $('licTxt').textContent = i.active ? 'licence ' + remain(i.remainingMs) : 'licence requise';
-    $('chipLic').title = i.text;
-    $('ledKey').className = 'led' + (i.hasKey ? ' ok' : ' bad');
-    $('keyState').textContent = i.hasKey ? 'Clé publique installée ✔' : 'Clé publique non installée : sans elle, aucun jeton ne peut être vérifié.';
+  // ---- aperçu agrandi / plein écran (comme un panneau de station audio)
+  var maxed = false, full = false;
+  function setMaxed(on) {
+    maxed = !!on; $('app').classList.toggle('maxed', maxed);
+    $('bMaxT').textContent = maxed ? 'Réduire' : 'Agrandir';
+    if (maxed && view !== 'bot') showView('bot');
+    if (!maxed && full) setFull(false);
+    shot(true);
   }
-  function remain(ms) { var m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d > 0 ? d + ' j ' + h + ' h' : (h > 0 ? h + ' h ' + (m % 60) + ' min' : Math.max(1, m) + ' min'); }
-  function msg(id, ok, t) { var e = $(id); e.className = 'msg ' + (ok ? 'ok' : 'bad'); e.textContent = t; }
-  $('bTok').onclick = function () {
-    var t = $('tokIn').value.trim();
-    if (!t) { msg('tokMsg', false, 'Collez d’abord un jeton.'); return; }
-    $('bTok').disabled = true; msg('tokMsg', true, 'Vérification en ligne de la date…'); $('tokMsg').className = 'msg';
-    api.activateToken(t).then(function (r) {
-      $('bTok').disabled = false; msg('tokMsg', r.ok, r.message); renderLicense(r.info);
-      if (r.ok) { $('tokIn').value = ''; toast('Licence activée'); beep([523, 784]); }
-    });
-  };
-  $('bKey').onclick = function () {
-    api.setLicenseKey($('keyIn').value).then(function (r) { msg('keyMsg', r.ok, r.message); renderLicense(r.info); if (r.ok) $('keyIn').value = ''; });
-  };
-  $('bCopyDev').onclick = function () { api.copy($('devCode').textContent); toast('Code appareil copié'); };
-  function contact(kind) { api.contact(kind).then(function (r) { toast(r.message); note(r.message); }); }
-  $('bWa').onclick = $('bWa2').onclick = function () { contact('whatsapp'); };
-  $('bTg').onclick = $('bTg2').onclick = function () { contact('telegram'); };
-
-  // ------------------------------------------------------------ clavier
+  function setFull(on) {
+    full = !!on; $('bFullT').textContent = full ? 'Quitter' : 'Plein écran';
+    if (api && api.app && api.app.fullscreen) api.app.fullscreen(full).catch(function () { /* ignore */ });
+    else { try { if (full) document.documentElement.requestFullscreen(); else if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* ignore */ } }
+    if (full && !maxed) setMaxed(true);
+  }
+  $('bMax').onclick = function () { setMaxed(!maxed); };
+  $('bFull').onclick = function () { setFull(!full); };
+  document.querySelector('.stage .sh').addEventListener('dblclick', function (e) { if (e.target.closest('button')) return; setMaxed(!maxed); });
   document.addEventListener('keydown', function (e) {
-    var tg = e.target, typing = tg && /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName);
-    if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); if (!$('bStart').disabled) $('bStart').click(); return; }
-    if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (/^[1-5]$/.test(e.key)) { tab(['robot', 'reglages', 'licence', 'journal', 'aide'][+e.key - 1]); return; }
-    if (e.key === ' ' && running && !(tg && tg.tagName === 'BUTTON')) { e.preventDefault(); $('bPause').click(); }
-  });
+    if (e.key === 'F11') { e.preventDefault(); setFull(!full); }
+    else if (e.key === 'Escape' && maxed) { e.stopImmediatePropagation(); setMaxed(false); }
+  }, true);
 
-  // ------------------------------------------------------------ visualiseur (activité du robot)
-  var cv = $('viz'), cx = cv.getContext('2d'), N = 56, hts = [], tt = 0;
-  for (var q = 0; q < N; q++) hts.push(0);
-  function frame() {
-    if (document.visibilityState === 'visible' && $('tab-robot').classList.contains('on')) {
-      tt += 0.07; energy *= 0.965;
-      var W = cv.width, H = cv.height, bw = W / N;
-      cx.clearRect(0, 0, W, H);
-      var g = cx.createLinearGradient(0, H, 0, 0); g.addColorStop(0, '#ffb000'); g.addColorStop(.55, '#ff3d81'); g.addColorStop(1, '#c13bff');
-      cx.fillStyle = g;
-      for (var i = 0; i < N; i++) {
-        var base = running ? 0.12 + 0.10 * Math.sin(tt + i * 0.45) : 0.04 + 0.025 * Math.sin(tt * 0.6 + i * 0.3);
-        var tgt = Math.min(1, base + energy * 0.22 * (0.4 + 0.6 * Math.abs(Math.sin(tt * 1.7 + i * 0.9))));
-        hts[i] += (tgt - hts[i]) * 0.25;
-        var h = Math.max(2, hts[i] * H);
-        cx.globalAlpha = running ? 1 : 0.45;
-        cx.fillRect(i * bw + 2, H - h, bw - 4, h);
-      }
-    }
-    requestAnimationFrame(frame);
+  function updatePreviewBox() {
+    var ok = P().mode === 'chrome' && chromeSt && chromeSt.connected && P().preview;
+    $('pvEmpty').hidden = !!ok && !$('pvImg').hidden; if (!ok) $('pvImg').hidden = true;
+    $('pvNote').textContent = P().preview ? 'Aperçu en direct' : 'Aperçu désactivé (Réglages)';
   }
-  requestAnimationFrame(frame);
+  var lastShot = 0, shotFails = 0;
+  function shot(force) {
+    if (!api || busyShot || P().mode !== 'chrome' || !P().preview || !chromeSt || !chromeSt.connected || view !== 'bot' || document.hidden) return;
+    var nowMs = Date.now();
+    if (!force && nowMs - lastShot < (maxed ? 900 : 1500) - 100) return;
+    busyShot = true; lastShot = nowMs;
+    api.chrome.screenshot(previewTab, maxed ? 75 : 40).then(function (d) {
+      var im = $('pvImg'); im.src = d; im.hidden = false; $('pvEmpty').hidden = true;
+      if (shotFails >= 3) $('pvNote').textContent = 'Aperçu en direct'; shotFails = 0;
+    }).catch(function () {                                     // Chrome ne dessine pas un onglet caché ou une fenêtre réduite : on réessaie au prochain tour
+      if (++shotFails === 3) $('pvNote').textContent = 'Aperçu en pause : Chrome est réduit ou cet onglet est caché';
+    }).then(function () { busyShot = false; });
+  }
+  setInterval(shot, 500);
 
-  // ------------------------------------------------------------ démarrage
-  api.onEvent(function (ch, data) {
-    if (ch === 'state') paint(data);
-    else if (ch === 'settings') applySettings(data, true);
-    else if (ch === 'license') renderLicense(data);
-    else if (ch === 'note') note(data);
-    else if (ch === 'ended') { if (data && data.stats) note('Robot arrêté : ' + data.stats.done + ' tâche(s) faite(s).'); }
-  });
-  api.getAll().then(function (a) {
-    DEF = a.defaults || {}; $('ver').textContent = a.version || ''; $('fVer').textContent = a.version ? 'v' + a.version : '';
-    applySettings(a.settings); renderLicense(a.license);
-    $('lToday').textContent = a.today; $('lTotal').textContent = a.total;
-    brUp = !!a.browser.up; brFound = a.browser.found || ''; paintBrowser();
-    if (a.bot) paint(a.bot); else { $('bStart').disabled = false; }
-    note('TurboPR PC prêt. Code appareil : ' + a.license.deviceCode);
-  });
-  setInterval(refreshBrowser, 4000);
-  setInterval(function () { api.getAll().then(function (a) { renderLicense(a.license); }); }, 60000);
-  window.__prbotUi = { tab: tab, knobs: knobs };
+  function tabState(t, k) {
+    if (!t) return ['bad', 'Onglet fermé'];
+    var cf = R && R.cloudflareKind ? R.cloudflareKind(t.title || '', t.url || '', '') : '';
+    if (cf) return ['warn', 'Vérification Cloudflare : validez-la dans Chrome'];
+    if (/\/(login|signin|connexion|accounts\/login)/i.test(t.url || '')) return ['warn', 'Connexion à faire dans Chrome'];
+    var T = window.__prbotTestOpts || {};
+    if ((t.url || '').indexOf(k === 'pr' ? (T.prHost || 'pr.social') : (T.igHost || 'instagram.com')) < 0) return ['warn', 'Page : ' + (t.url || 'vide').slice(0, 40)];
+    return ['ok', 'Page ouverte'];
+  }
+  function setPrep(id, s, text) { var li = $(id); li.firstElementChild.setAttribute('data-s', s); li.lastElementChild.textContent = text || ''; }
+  function paintPrep() {
+    var p = P(), integ = p.mode === 'integrated';
+    setPrep('pvLic', licInfo ? (licInfo.active ? 'ok' : 'bad') : 'warn', licInfo ? (licInfo.active ? 'active' : 'requise') : '…');
+    if (integ) { setPrep('pvPr', 'warn', 'fenêtre intégrée'); setPrep('pvIg', 'warn', 'fenêtre intégrée'); return; }
+    if (chromeSt && chromeSt.connected) {
+      setPrep('pvChrome', 'ok', 'connecté · port ' + chromeSt.port);
+      var a = tabState(chromeSt.pr, 'pr'), b = tabState(chromeSt.ig, 'ig'); setPrep('pvPr', a[0], a[1]); setPrep('pvIg', b[0], b[1]);
+    } else {
+      setPrep('pvChrome', chromeSt && chromeSt.alive ? 'warn' : 'bad', chromeSt && chromeSt.alive ? 'ouvert, non connecté' : 'fermé');
+      setPrep('pvPr', 'off', '—'); setPrep('pvIg', 'off', '—');
+    }
+    $('bAttach').disabled = !!(chromeSt && chromeSt.connected); $('bShowChrome').disabled = !(chromeSt && chromeSt.connected);
+    $('bDisc').disabled = !(chromeSt && chromeSt.connected); $('bQuitChrome').disabled = !(chromeSt && (chromeSt.connected || chromeSt.alive));
+    updatePreviewBox();
+  }
+  async function pollChrome() {
+    if (!api || P().mode !== 'chrome') return;
+    try { chromeSt = await api.chrome.status(cfg()); } catch (e) { chromeSt = null; }
+    paintPrep();
+  }
+  setInterval(pollChrome, 3000);
+  async function openChrome(quiet) {
+    if (!api) { say('chromeMsg', 'Fonction disponible seulement dans l’application', 'bad'); return; }
+    say('chromeMsg', 'Ouverture de Chrome…');
+    try {
+      chromeSt = await api.chrome.open(cfg()); paintPrep();
+      try { await api.chrome.io.activate(previewTab); } catch (e) { /* ignore */ }      // Chrome ne dessine que l'onglet visible : l'aperçu suit l'onglet ramené devant
+      say('chromeMsg', quiet ? '' : 'Chrome est ouvert. Connectez-vous à PR.SOCIAL (validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».', 'ok');
+    } catch (e) { say('chromeMsg', e.message, 'bad'); throw e; }
+  }
+  $('bOpenChrome').onclick = function () { openChrome().catch(function () { /* message deja affiche */ }); };
+  $('bAttach').onclick = async function () {
+    try { chromeSt = await api.chrome.attach(cfg()); paintPrep(); say('chromeMsg', 'Connecté à Chrome', 'ok'); } catch (e) { say('chromeMsg', e.message, 'bad'); }
+  };
+  $('bShowChrome').onclick = function () { api.chrome.io.activate(previewTab).catch(function (e) { say('chromeMsg', e.message, 'bad'); }); };
+  $('bDisc').onclick = async function () { try { await api.chrome.disconnect(); chromeSt = null; paintPrep(); say('chromeMsg', 'Déconnecté (Chrome reste ouvert)'); } catch (e) { say('chromeMsg', e.message, 'bad'); } };
+  $('bQuitChrome').onclick = async function () {
+    if (bot && bot.running) { say('chromeMsg', 'Arrêtez d’abord le robot', 'bad'); return; }
+    try { await api.chrome.quit(); chromeSt = null; paintPrep(); say('chromeMsg', 'Chrome fermé'); } catch (e) { say('chromeMsg', e.message, 'bad'); }
+  };
+  if (api && api.chrome) {
+    api.chrome.onLog(function (m) { logLine('Chrome : ' + m); });
+    api.chrome.onDisconnected(function () { chromeSt = null; paintPrep(); say('chromeMsg', 'Chrome a été fermé ou la connexion est perdue', 'bad'); });
+  }
+
+  // ================================================================ licence
+  var COLORS = { green: 'ok', amber: 'warn', red: 'bad' };
+  function chipText(i) {
+    if (!i) return 'Licence';
+    if (!i.active) return 'Licence requise';
+    var d = Math.floor(i.remainingMs / 86400000), h = Math.floor(i.remainingMs % 86400000 / 3600000);
+    return 'Licence · ' + (d > 0 ? d + ' j' : h > 0 ? h + ' h' : '< 1 h');
+  }
+  function paintLicense(i) {
+    licInfo = i;
+    var s = i ? (COLORS[i.color] || 'warn') : 'bad';
+    $('licLed').setAttribute('data-s', s); $('lsLed').setAttribute('data-s', s);
+    $('licChipT').textContent = chipText(i);
+    $('lsTitle').textContent = i ? i.title.replace(/^●\s*/, '') : 'Licence indisponible';
+    $('lsText').textContent = i ? i.text : 'Cette fonction est disponible seulement dans l’application installée.';
+    $('devCode').textContent = i ? i.device : 'TB-····-····';
+    paintPrep();
+  }
+  async function refreshLicense() {
+    if (!api) { paintLicense(null); return null; }
+    try { paintLicense(await api.license.info()); } catch (e) { paintLicense(null); }
+    return licInfo;
+  }
+  $('bActivate').onclick = async function () {
+    var t = $('tokenBox').value.trim();
+    if (!t) { say('tokenMsg', 'Collez d’abord le jeton', 'bad'); return; }
+    if (!api) { say('tokenMsg', 'Fonction disponible seulement dans l’application', 'bad'); return; }
+    $('bActivate').disabled = true; say('tokenMsg', 'Vérification en ligne…');
+    try {
+      var r = await api.license.activate(t);
+      say('tokenMsg', r.message, r.ok ? 'ok' : 'bad'); paintLicense(r.info);
+      if (r.ok) $('tokenBox').value = '';
+    } catch (e) { say('tokenMsg', e.message, 'bad'); }
+    $('bActivate').disabled = false;
+  };
+  $('bPaste').onclick = async function () { try { $('tokenBox').value = (await api.readClipboard()).trim(); } catch (e) { say('tokenMsg', 'Impossible de lire le presse-papiers : collez avec Ctrl+V', 'bad'); } };
+  $('bCopyDev').onclick = async function () { try { await api.contact.copyDevice(); say('tokenMsg', 'Code appareil copié', 'ok'); } catch (e) { say('tokenMsg', e.message, 'bad'); } };
+  $('bWa').onclick = async function () { try { await api.contact.whatsapp(); say('contactMsg', 'WhatsApp ouvert avec le message prêt (code appareil inclus).', 'ok'); } catch (e) { say('contactMsg', e.message, 'bad'); } };
+  $('bTg').onclick = async function () { try { await api.contact.telegram(); say('contactMsg', 'Telegram ouvert. Le message est copié : collez-le dans la discussion (Ctrl+V).', 'ok'); } catch (e) { say('contactMsg', e.message, 'bad'); } };
+  // licence revérifiée toutes les 30 s : si elle expire pendant que le robot tourne, il s'arrête
+  setInterval(async function () {
+    var i = await refreshLicense();
+    if (api && bot && bot.running && (!i || !i.active)) bot.stop('Licence expirée ou invalide : collez un nouveau jeton');
+  }, 30000);
+  setInterval(function () { if (api) api.license.sync().then(paintLicense).catch(function () { /* hors ligne */ }); }, 30 * 60000);
+
+  // ================================================================ statistiques et journal
+  function renderStats() {
+    var w = stats.week().slice().reverse(), mx = Math.max.apply(null, w.map(function (d) { return d.v[0]; }).concat([1]));
+    var box = $('bars'); box.innerHTML = '';
+    w.forEach(function (d) {
+      var c = document.createElement('div'); c.className = 'bar'; c.title = d.label + ' : ' + d.v[0] + ' validée(s)';
+      var n = document.createElement('span'); n.textContent = d.v[0];
+      var i = document.createElement('i'); i.style.height = Math.max(2, Math.round(d.v[0] / mx * 130)) + 'px';
+      var l = document.createElement('span'); l.textContent = d.label === "Aujourd'hui" ? 'auj.' : d.label;
+      c.appendChild(n); c.appendChild(i); c.appendChild(l); box.appendChild(c);
+    });
+    $('statsTxt').textContent = stats.text();
+  }
+  $('bClear').onclick = function () { if (bot) bot.journal = []; uiLog = []; renderLogs([]); };
+  $('bCopy').onclick = function () {
+    var t = $('logBox').textContent, w = api && api.writeClipboard ? api.writeClipboard(t) : (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.resolve());
+    Promise.resolve(w).then(function () { $('bCopy').textContent = 'Copié ✔'; setTimeout(function () { $('bCopy').textContent = 'Copier'; }, 1200); }).catch(function () { /* ignore */ });
+  };
+
+  // ================================================================ démarrage de l'interface
+  applySkin(); fillSettings(); paintDay(); paint(new window.PRBot.Bot({ now: Date.now, sleep: function () { return Promise.resolve(); } }, {}).state());
+  refreshLicense().then(function () { if (api && licInfo && !licInfo.active) showView('license'); });
+  if (api && P().autoConnect && P().mode === 'chrome') {
+    api.chrome.status(cfg()).then(function (s) { if (s.alive && !s.connected) return api.chrome.attach(cfg()); return s; }).then(function (s) { chromeSt = s; paintPrep(); }).catch(function () { pollChrome(); });
+  } else { paintPrep(); }
+  window.__prbotUi = { start: start, showView: showView, state: function () { return { bot: bot, chrome: chromeSt, lic: licInfo, prefs: P() }; } };   // pour les tests
 })();

@@ -155,8 +155,36 @@
       t.startsWith("avantages d'abonn") || t.startsWith('subscribe to ') || t.includes('free trial for') || t === 'exclusive content' || t.startsWith('subscriber benefits');
   }
 
+
+  /** Page de verification / de blocage Cloudflare. Retourne '' (non), 'challenge' (verification : a valider a la main) ou 'blocked' (acces refuse). */
+  function cloudflareKind(title, url, text) {
+    var t = norm(title), u = String(url || '').toLowerCase(), x = norm(text);
+    if (/__cf_chl|\/cdn-cgi\/challenge-platform|cf-turnstile|__cf_chl_rt_tk/.test(u)) return 'challenge';
+    if (/^(just a moment|un instant|un moment|attention required|vérification de sécurité|verification de securite|checking your browser|security check|please wait|veuillez patienter|performing security verification|vérification en cours)/.test(t)) {
+      return /attention required|blocked|bloqué/.test(t) ? 'blocked' : 'challenge';
+    }
+    if (/(sorry, you have been blocked|you are being rate limited|access denied|error 1020|error 1015|error 1010|erreur 1020|erreur 1015|vous avez été bloqué|accès refusé)/.test(x) && /cloudflare|ray id/.test(x)) return 'blocked';
+    if (/(verify you are human|vérifiez que vous êtes un humain|verifying you are human|checking if the site connection is secure|vérification de la sécurité de votre connexion)/.test(x) && x.length < 400) return 'challenge';
+    return '';
+  }
+
+  /** La page Instagram affichee est-elle bien la cible du lien (profil ou publication) ? Tolere les redirections (/ final, ?hl=, /pseudo/p/ID). */
+  function igSameTarget(expected, current) {
+    function parse(u) {
+      var m = /^https?:\/\/[^\/]+(\/[^?#]*)?/i.exec(String(u || ''));
+      var path = ((m && m[1]) || '/').toLowerCase().replace(/\/+$/, '') || '/';
+      var seg = path.split('/').filter(Boolean), id = '';
+      for (var i = 0; i < seg.length - 1; i++) if (seg[i] === 'p' || seg[i] === 'reel' || seg[i] === 'reels' || seg[i] === 'tv') { id = seg[i + 1]; break; }
+      return { path: path, seg: seg, id: id };
+    }
+    var e = parse(expected), c = parse(current);
+    if (e.id) return e.id === c.id;
+    if (!e.seg.length) return true;                       // pas de cible precise : on ne contraint rien
+    return e.seg[0] === c.seg[0];
+  }
+
   return {
-    norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
+    igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
     isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
     isHistoryMarker, isTasksTab, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker,
     isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage

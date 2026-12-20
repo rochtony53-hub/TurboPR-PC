@@ -1,116 +1,131 @@
-/* Test de la licence PC : le port JavaScript doit donner EXACTEMENT les memes resultats que le VRAI code Java de l'APK
- * (tests/fixtures/licence-fixture.json est genere par tests/fixtures/GenTokens.java avec LicenseCodec / LicenseLogic de l'APK).
- * Puis le gestionnaire (fichier scelle, heure en ligne, anti-recul, alteration, cle publique). */
+/* Tests de la licence PC : jetons crees par le VRAI LicenseCodec Java de TurboBot (cle de TEST, voir tests/java/LicenseGen.java),
+ * verifies par core/license.js. Aucune vraie cle n'est utilisee ici. */
 'use strict';
-const fs = require('fs'), os = require('os'), path = require('path');
-const L = require('../core/license.js');
-const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'licence-fixture.json'), 'utf8'));
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const Lic = require('../core/license.js');
+const V = JSON.parse(fs.readFileSync(path.join(__dirname, 'vectors', 'license-vectors.json'), 'utf8'));
 let pass = 0, fail = 0;
 function ck(name, cond, extra) { if (cond) pass++; else { fail++; console.log('  ✗ ECHEC : ' + name + (extra !== undefined ? '  → ' + extra : '')); } }
-const pubText = fx.pub;
+const tok = n => V.tokens.find(t => t.name === n).token;
+const DAY = 86400000;
+const t0 = Date.UTC(2026, 11, 20, 10, 0, 0);           // 20/12/2026 10:00 UTC
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lic-'));
+function mk(o) {
+  o = o || {}; const clock = { now: o.now || t0, net: o.net === undefined ? (o.now || t0) : o.net };
+  const m = new Lic.LicenseManager({ dir: o.dir || tmp(), pubkeyB64: o.pubkeyB64 === undefined ? V.pubkey : o.pubkeyB64, seed: o.seed || V.seeds.dev1,
+    now: () => clock.now, netTime: async () => clock.net, tzOffsetMs: () => 0 });
+  return { m, clock };
+}
 
 (async () => {
-  // ---- codes appareil identiques a l'APK
-  for (const seed of Object.keys(fx.tags)) ck('code appareil identique à l’APK (' + seed + ')', L.deviceCode(L.deviceTag(seed)) === 'TB-' + fx.tags[seed], L.deviceCode(L.deviceTag(seed)));
-  const pub = L.parsePublicKey(pubText);
-  ck('clé publique (Base64 X.509 de l’APK) lue', !!pub);
-  ck('« NON_CONFIGUREE » = pas de clé', L.parsePublicKey('NON_CONFIGUREE') === null && L.parsePublicKey('') === null && L.parsePublicKey('abcd') === null);
+  // ---- code appareil identique a Java
+  ck('étiquette appareil dev1 = Java', Lic.deviceTag(V.seeds.dev1).toString('hex') === V.tags.dev1, Lic.deviceTag(V.seeds.dev1).toString('hex') + ' vs ' + V.tags.dev1);
+  ck('étiquette appareil dev2 = Java', Lic.deviceTag(V.seeds.dev2).toString('hex') === V.tags.dev2);
+  ck('code appareil « A1B2-C3D4 » = Java', Lic.deviceCode(Lic.deviceTag(V.seeds.dev1)) === V.codes.dev1);
+  ck('code affiché au client : TB- + code', mk().m.deviceCode() === 'TB-' + V.codes.dev1, mk().m.deviceCode());
+  ck('étiquette jamais tout à zéro', Lic.deviceTag('x').some(b => b !== 0));
 
-  // ---- chaque jeton : verification, precheck, activation, fin de licence
-  for (const t of fx.tokens) {
-    const r = L.verify(pub, t.token);
-    ck('[' + t.name + '] vérification = Java (' + t.verify + ')', r.code === t.verify, r.code);
-    if (t.verify !== 0) { ck('[' + t.name + '] pas de jeton lu', r.token === null); continue; }
-    const k = r.token;
-    ck('[' + t.name + '] contenu lu = Java', k.legacy === t.legacy && k.absolute === t.absolute && k.untilEpochDay === t.untilEpochDay && k.untilUnits === t.untilUnits
-      && k.days === t.days && k.device.toString('hex') === t.device && k.bound === t.bound && k.id.toString('hex') === t.id, JSON.stringify(k));
-    const tag = L.deviceTag(t.seed);
-    ck('[' + t.name + '] precheck = Java (' + t.precheck + ')', L.precheck(k, tag) === t.precheck, L.precheck(k, tag));
-    const s = L.newState();
-    const act = L.activate(s, k, tag, fx.now, fx.tz);
-    ck('[' + t.name + '] activation = Java (' + t.activate + ')', act === t.activate, act);
-    ck('[' + t.name + '] fin de licence = Java', s.exp === t.exp, s.exp + ' ≠ ' + t.exp);
-  }
-  // ---- saisie « humaine » : minuscules, espaces, retours a la ligne
-  const good = fx.tokens[0].token;
-  ck('jeton collé avec espaces / retours / minuscules', L.verify(pub, '  ' + good.toLowerCase().replace(/-/g, '\n') + ' \n').code === 0);
-  ck('jeton avec un caractère invalide = illisible', L.verify(pub, good.replace('A', '1')).code === 1);
-  ck('base32 aller-retour', L.base32(L.unbase32(good)) === good.replace(/-/g, ''));
+  // ---- lecture / signature (Java → JS)
+  const crypto = require('crypto');
+  const pub = crypto.createPublicKey({ key: Buffer.from(V.pubkey, 'base64'), format: 'der', type: 'spki' });
+  let r = Lic.verify(pub, tok('until_2030_dev1'));
+  ck('jeton « date limite » : signature Java acceptée', r.code === 0 && r.token.absolute && !r.token.legacy);
+  ck('date limite lue = 01/01/2030', r.token && r.token.untilEpochDay === Date.UTC(2030, 0, 1) / DAY, r.token && r.token.untilEpochDay);
+  ck('appareil lu = dev1', r.token && r.token.device.toString('hex') === V.tags.dev1);
+  r = Lic.verify(pub, tok('untilAt_2027-03-10_12h_dev1'));
+  ck('jeton « date + heure » : 72 tranches = 12 h', r.code === 0 && r.token.untilUnits === 72 && r.token.untilEpochDay === Date.UTC(2027, 2, 10) / DAY);
+  r = Lic.verify(pub, tok('signed_by_other_key')); ck('signé par une autre clé : refusé', r.code === Lic.A_BAD_SIGNATURE && !r.token, r.code);
+  const good = tok('until_2030_dev1');
+  const flipped = good.slice(0, 20) + (good[20] === 'A' ? 'B' : 'A') + good.slice(21);
+  r = Lic.verify(pub, flipped); ck('un caractère modifié : refusé', r.code !== 0, r.code);
+  r = Lic.verify(pub, good.toLowerCase().replace(/-/g, ' ')); ck('minuscules / espaces au lieu de tirets : accepté', r.code === 0);
+  r = Lic.verify(pub, 'n’importe quoi'); ck('texte quelconque : format illisible', r.code === Lic.A_BAD_FORMAT || r.code === 1);
+  r = Lic.verify(pub, ''); ck('texte vide : format illisible', r.code === 1);
+  r = Lic.verify(pub, good + 'AAAA'); ck('jeton trop long : format illisible', r.code === 1);
+  ck('base32 aller-retour', Lic.base32(Lic.unbase32(good)) === good.replace(/-/g, ''));
 
-  // ---- gestionnaire
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prbot-lic-'));
-  let clock = fx.now, net = fx.now;
-  const mk = (extra) => new L.Manager(Object.assign({ dir: tmp, machineId: 'pc-seed-1', now: () => clock, netTime: async () => net, tz: () => fx.tz, pubKeyText: '' }, extra || {}));
-  const tok = n => fx.tokens.find(t => t.name.indexOf(n) === 0).token;
+  // ---- activation
+  let a = mk(); ck('sans activation : « licence requise »', a.m.status() === Lic.NONE && !a.m.isActive());
+  let res = await a.m.activate(tok('until_2030_dev1'));
+  ck('jeton valide : accepté', res.ok && res.code === Lic.A_OK, res.message);
+  ck('licence ACTIVE', a.m.status() === Lic.ACTIVE && a.m.isActive());
+  ck('fin = 2030-01-01 fin de journée (UTC)', a.m.expiresAt() === Date.UTC(2030, 0, 2), a.m.expiresAt());
+  ck('info : titre et texte comme l’APK', /Licence active/.test(a.m.info().title) && /Expire le 02\/01\/2030|Expire le 01\/01\/2030/.test(a.m.info().text) && a.m.info().color === 'green', a.m.info().text);
+  ck('info : code appareil fourni', a.m.info().device === 'TB-' + V.codes.dev1);
+  ck('gateMessage vide quand active', a.m.gateMessage() === '');
+  // ressaisie du meme jeton : ne rallonge rien
+  const e1 = a.m.expiresAt(); await a.m.activate(tok('until_2030_dev1')); ck('même jeton : ne rallonge rien', a.m.expiresAt() === e1);
 
-  let m = mk();
-  ck('sans clé : statut NO_KEY', m.status() === L.S.NO_KEY && !m.hasKey());
-  ck('sans clé : activation refusée (NO_KEY)', (await m.activate(tok('v4'))) === L.A.NO_KEY);
-  ck('clé invalide refusée', m.setKey('pas une clé') === false && !m.hasKey());
-  ck('clé valide installée', m.setKey(pubText) === true && m.hasKey());
-  ck('clé gardée après redémarrage (fichier)', mk().hasKey());
-  ck('code appareil du gestionnaire', m.deviceCode() === 'TB-' + fx.tags['pc-seed-1']);
-  ck('avant activation : statut NONE', m.status() === L.S.NONE && !m.isActive());
-  ck('jeton illisible : BAD_FORMAT', (await m.activate('xxx')) === L.A.BAD_FORMAT);
-  ck('autre clé : BAD_SIGNATURE', (await m.activate(tok('signe par une autre'))) === L.A.BAD_SIGNATURE);
-  ck('autre appareil : WRONG_DEVICE (sans Internet)', (await mk({ netTime: async () => -1 }).activate(tok('autre appareil'))) === L.A.WRONG_DEVICE);
-  ck('ancien format : OLD_TOKEN', (await m.activate(tok('ancien format duree'))) === L.A.OLD_TOKEN && (await m.activate(tok('ancien format v1'))) === L.A.OLD_TOKEN);
-  ck('hors ligne : NO_NET', (await mk({ netTime: async () => -1 }).activate(tok('v4'))) === L.A.NO_NET);
-  ck('date dépassée : DATE_PASSED', (await m.activate(tok('date depassee'))) === L.A.DATE_PASSED);
-  ck('public trop long : PUBLIC_LONG', (await m.activate(tok('public trop'))) === L.A.PUBLIC_LONG);
-  ck('rien n’a été activé par les refus', m.status() === L.S.NONE);
+  a = mk(); res = await a.m.activate(tok('until_2030_dev2')); ck('jeton d’un autre appareil : refusé', res.code === Lic.A_WRONG_DEVICE && /autre appareil/.test(res.message), res.code);
+  a = mk({ net: -1 }); res = await a.m.activate(tok('until_2030_dev2')); ck('autre appareil : message exact même sans Internet', res.code === Lic.A_WRONG_DEVICE);
+  a = mk({ net: -1 }); res = await a.m.activate(tok('until_2030_dev1')); ck('sans Internet : activation impossible', res.code === Lic.A_NO_NET && a.m.status() === Lic.NONE, res.code);
+  a = mk(); res = await a.m.activate(tok('public_2027-01-10')); ck('jeton public (21 jours) : accepté', res.ok, res.message);
+  a = mk(); res = await a.m.activate(tok('public_2027-06-01_too_long')); ck('jeton public trop long : refusé', res.code === Lic.A_PUBLIC_LONG, res.code);
+  a = mk(); res = await a.m.activate(tok('duration_v3_dev1')); ck('ancien format « durée » : refusé', res.code === Lic.A_OLD_TOKEN, res.code);
+  a = mk(); res = await a.m.activate(tok('legacy_until_v2_dev1')); ck('ancien format génération 1 : refusé', res.code === Lic.A_OLD_TOKEN, res.code);
+  a = mk(); res = await a.m.activate(tok('until_2026-12-10_dev1_passed')); ck('date dépassée : refusé', res.code === Lic.A_DATE_PASSED, res.code);
+  a = mk(); res = await a.m.activate(tok('signed_by_other_key')); ck('autre clé : « invalide »', res.code === Lic.A_BAD_SIGNATURE && /invalide/.test(res.message));
+  a = mk(); res = await a.m.activate('abc'); ck('texte illisible : message', res.code === Lic.A_BAD_FORMAT && /illisible/.test(res.message));
+  a = mk({ pubkeyB64: 'NON_CONFIGUREE' }); res = await a.m.activate(good); ck('clé non configurée : verrouillé', res.code === Lic.A_NO_KEY && a.m.status() === Lic.NO_KEY && !a.m.isActive() && /assets/.test(a.m.info().text), res.code);
+  a = mk({ pubkeyB64: '' }); ck('clé absente : verrouillé', a.m.status() === Lic.NO_KEY);
+  a = mk({ pubkeyB64: 'pas-une-cle' }); ck('clé illisible : verrouillé (pas d’exception)', a.m.status() === Lic.NO_KEY);
+  a = mk({ now: Date.UTC(2026, 5, 1), net: Date.UTC(2026, 5, 1) }); res = await a.m.activate(good); ck('horloge avant la date plancher : refusé', res.code === Lic.A_CLOCK, res.code);
 
-  ck('jeton valable : OK', (await m.activate(tok('v4'))) === L.A.OK);
-  ck('statut ACTIVE', m.status() === L.S.ACTIVE && m.isActive());
-  const i1 = m.info();
-  ck('info : active, texte, jours restants', i1.active && /Licence active/.test(i1.text) && i1.remainingMs > 60 * 86400000, i1.text);
-  ck('persistant : un nouveau gestionnaire voit la licence', mk().isActive());
-  const exp1 = m.expiresAt();
-  ck('ressaisir le même jeton ne rallonge rien', (await m.activate(tok('v4'))) === L.A.OK && m.expiresAt() === exp1);
-  ck('un jeton plus court ne raccourcit pas', (await m.activate(tok('v5 fin de journee'))) === L.A.OK && m.expiresAt() === exp1);
+  // ---- date + heure
+  a = mk({ now: Date.UTC(2027, 2, 10, 11, 0), net: Date.UTC(2027, 2, 10, 11, 0) });
+  res = await a.m.activate(tok('untilAt_2027-03-10_12h_dev1'));
+  ck('jeton « date + heure » : accepté à 11 h', res.ok && a.m.expiresAt() === Date.UTC(2027, 2, 10, 12, 0), res.code + ' ' + a.m.expiresAt());
+  ck('… reste 1 h', Lic.formatRemaining(a.m.remainingMs()) === '1 h 0 min', Lic.formatRemaining(a.m.remainingMs()));
+  a.clock.now = Date.UTC(2027, 2, 10, 12, 1); a.clock.net = a.clock.now; a.m.cache = null;
+  ck('… expiré à 12 h 01', a.m.status() === Lic.EXPIRED && !a.m.isActive() && /expirée/.test(a.m.info().title));
+  res = await a.m.activate(tok('untilAt_2027-03-10_12h_dev1')); ck('… ressaisir un jeton expiré : refusé', res.code === Lic.A_DATE_PASSED);
 
-  // heure limite : le jeton v5 12:00 du 1/3/2027 se termine plus tot que v4 (fin de journee) -> expiration = max
-  // anti-recul d'horloge
-  clock = fx.now - 3600 * 1000;
-  ck('horloge reculée de 1 h : CLOCK', mk().status() === L.S.CLOCK, mk().status());
-  clock = fx.now + 3600 * 1000;
-  ck('horloge normale : ACTIVE', mk().status() === L.S.ACTIVE);
-  // expiration
-  clock = exp1 + 1000;
-  ck('après la date limite : EXPIRED', mk().status() === L.S.EXPIRED && /expirée/.test(mk().info().text));
-  // l'heure en ligne a depasse la fin : expire meme si l'horloge du PC est reculee
-  clock = fx.now; net = exp1 + 5000;
-  const ms = mk(); await ms.syncAsync();
-  ck('heure EN LIGNE passée : EXPIRED même avec l’horloge du PC reculée', ms.status() === L.S.EXPIRED, ms.status());
-  // altération du fichier
-  net = fx.now; clock = fx.now;
-  fs.rmSync(path.join(tmp, 'licence.json'), { force: true });
-  const m2 = mk(); ck('réactivation après effacement du fichier', (await m2.activate(tok('v4'))) === L.A.OK && m2.isActive());
-  const j = JSON.parse(fs.readFileSync(path.join(tmp, 'licence.json'), 'utf8')); j.exp += 365 * 86400000;
-  fs.writeFileSync(path.join(tmp, 'licence.json'), JSON.stringify(j));
-  ck('fichier modifié à la main : TAMPERED', mk().status() === L.S.TAMPERED && /altérées/.test(mk().info().text));
-  ck('on peut réactiver après altération', (await mk().activate(tok('v4'))) === L.A.OK && mk().isActive());
-  // fichier de licence copié sur un autre PC : scelle lie au code appareil
-  const m3 = mk({ machineId: 'pc-seed-2' });
-  ck('licence copiée sur un autre PC : TAMPERED (scellé lié au code appareil)', m3.status() === L.S.TAMPERED);
-  // messages
-  for (const c of Object.values(L.A)) ck('message pour le code ' + c, typeof L.describeActivation(c) === 'string' && L.describeActivation(c).length > 10);
-  ck('formatRemaining', L.formatRemaining(90 * 86400000 + 5 * 3600000) === '90 j 5 h' && L.formatRemaining(5.5 * 3600000) === '5 h 30 min' && L.formatRemaining(1000) === '1 min');
-  ck('machineId stable (même valeur deux fois)', L.machineId(tmp) === L.machineId(tmp));
-  // heure en ligne : lecture de l'en-tete Date (serveur local)
-  const http = require('http');
-  const srv = http.createServer((q, r) => { r.setHeader('Date', 'Tue, 08 Dec 2026 02:39:00 GMT'); r.end(); });
-  await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  const orig = require('https').request;
-  const t = await new Promise(res => {   // netTime utilise https : on teste l'analyse de la date avec http en passant par un hôte factice
-    const req = http.request('http://127.0.0.1:' + srv.address().port + '/', { method: 'HEAD' }, rr => { rr.resume(); res(Date.parse(rr.headers.date)); });
-    req.end();
-  });
-  ck('analyse de l’en-tête Date', t === Date.UTC(2026, 11, 8, 2, 39, 0));
-  ck('netTime : -1 si aucun serveur ne répond', (await L.netTime(['https://127.0.0.1:1/'], 800)) === -1);
+  // ---- horloge reculée / heure en ligne / alteration
+  a = mk(); await a.m.activate(good);
+  a.clock.now = t0 - 2 * DAY; a.m.cache = null; ck('horloge reculée de 2 jours : bloquée', a.m.status() === Lic.CLOCK && !a.m.isActive() && /Heure du PC/.test(a.m.info().title));
+  a.clock.now = t0 - 60 * 1000; ck('recul de 1 minute (< 5 min) toléré', a.m.status() === Lic.ACTIVE);
+  a.clock.now = t0 + 400 * DAY; a.m.cache = null; ck('horloge avancée sans dépasser la fin : active', a.m.status() === Lic.ACTIVE);
+  a.clock.now = Date.UTC(2030, 0, 3); a.m.cache = null; ck('après la date limite : expirée', a.m.status() === Lic.EXPIRED);
+  // heure en ligne : meme horloge locale reculee, l'heure du serveur a depasse la fin → expire
+  a = mk(); await a.m.activate(good);
+  a.clock.net = Date.UTC(2030, 0, 3); ck('heure en ligne relevée', (await a.m.sync()) === true);
+  a.clock.now = t0; a.m.cache = null; ck('horloge locale remise en arrière mais l’heure en ligne a dépassé la fin : expirée', a.m.status() === Lic.EXPIRED);
+  a.clock.net = 5; ck('heure en ligne absurde (très ancienne) : ignorée', (await a.m.sync()) === false);
+  a = mk(); ck('sans licence, la synchro ne fait rien', (await a.m.sync()) === false);
+
+  const dir = tmp(); a = mk({ dir }); await a.m.activate(good);
+  const f = path.join(dir, 'license.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8')); j.exp += 365 * DAY; fs.writeFileSync(f, JSON.stringify(j));
+  a.m.cache = null; ck('fichier de licence modifié à la main : détecté', a.m.status() === Lic.TAMPERED && !a.m.isActive() && /invalides/.test(a.m.info().title));
+  res = await a.m.activate(good); ck('un jeton valide répare l’état altéré', res.ok && a.m.status() === Lic.ACTIVE);
+  // copie du fichier sur un autre PC (autre identifiant) : refusée
+  const dirB = tmp(); fs.copyFileSync(path.join(dir, 'license.json'), path.join(dirB, 'license.json'));
+  const b = mk({ dir: dirB, seed: V.seeds.dev2 }); ck('licence copiée sur un autre PC : refusée (scellé)', b.m.status() === Lic.TAMPERED);
+  fs.writeFileSync(path.join(dirB, 'license.json'), '{pas du json'); ck('fichier illisible : comme « aucune licence »', b.m.status() === Lic.NONE);
+
+  // ---- cache isActive
+  a = mk(); await a.m.activate(good); ck('isActive en cache pendant 5 s', a.m.isActive() === true);
+  fs.unlinkSync(path.join(a.m.o.dir, 'license.json')); ck('… toujours vrai dans les 5 s (cache)', a.m.isActive() === true);
+  a.clock.now += 6000; ck('… recalculé ensuite', a.m.isActive() === false);
+
+  // ---- identifiant machine
+  const reg = '\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography\n    MachineGuid    REG_SZ    4C4C4544-0042-3010-8051-B8C04F4C4E32\n';
+  ck('MachineGuid Windows lu', Lic.machineSeed({ platform: 'win32', exec: () => reg }) === 'pc:4c4c4544-0042-3010-8051-b8c04f4c4e32');
+  ck('Windows : commande en échec → vide (repli aléatoire)', Lic.machineSeed({ platform: 'win32', exec: () => { throw new Error('x'); } }) === '');
+  ck('Linux : /etc/machine-id', Lic.machineSeed({ platform: 'linux', fs: { readFileSync: p => { if (p === '/etc/machine-id') return 'abc123\n'; throw new Error('no'); } } }) === 'pc:abc123');
+  const dirR = tmp(); const noSeed = new Lic.LicenseManager({ dir: dirR, pubkeyB64: V.pubkey, now: () => t0, netTime: async () => t0 });
+  const c1 = noSeed.deviceCode(); const noSeed2 = new Lic.LicenseManager({ dir: dirR, pubkeyB64: V.pubkey });
+  ck('code appareil stable (même identifiant au redémarrage)', /^TB-[0-9A-F]{4}-[0-9A-F]{4}$/.test(c1) && c1 === noSeed2.deviceCode(), c1);
+
+  // ---- heure en ligne : en-tete HTTP Date
+  const srv = http.createServer((q, s) => { s.setHeader('Date', 'Sun, 20 Dec 2026 10:00:00 GMT'); s.end(); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const url = 'http://127.0.0.1:' + srv.address().port + '/';
+  ck('heure en ligne lue dans l’en-tête Date', (await Lic.netTime([url])) === Date.UTC(2026, 11, 20, 10, 0, 0));
+  ck('premier serveur HS : on passe au suivant', (await Lic.netTime(['http://127.0.0.1:1/', url], 1500)) === Date.UTC(2026, 11, 20, 10, 0, 0));
+  ck('aucun serveur : -1', (await Lic.netTime(['http://127.0.0.1:1/'], 1000)) === -1);
   srv.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
 
-  console.log('\nLicence PC : ' + pass + ' vérifications, ' + fail + ' échec(s)');
+  ck('formatRemaining : jours', Lic.formatRemaining(12 * DAY + 5 * 3600000) === '12 j 5 h');
+  ck('formatRemaining : minutes', Lic.formatRemaining(12 * 60000) === '12 min');
+  console.log(`\nLicence PC : ${pass} vérifications, ${fail} échec(s)`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

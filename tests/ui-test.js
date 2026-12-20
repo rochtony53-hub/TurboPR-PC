@@ -1,259 +1,217 @@
-/* TEST DE BOUT EN BOUT « PC pas tout à fait réel » :
- *   interface réelle (renderer/index.html, dans Chromium)  →  contrôleur réel (core/app-core.js : réglages, licence, contacts, robot)
- *   →  CDP  →  un VRAI Chromium (« le navigateur de l'utilisateur », port de débogage + profil dédié)  →  faux PR.SOCIAL + faux Instagram.
- * Seul Electron est remplacé : window.prbot est relié au contrôleur par Playwright (exposeFunction) avec les mêmes noms que preload.js.
- * ATTENTION : faux sites dessinés d'après les captures du client, pas le vrai pr.social ; jetons produits par le VRAI code Java de l'APK. */
+/* Teste l'INTERFACE (renderer/index.html + app.js) dans un vrai navigateur, avec le vrai robot qui pilote un vrai Chromium
+ * (via ChromeManager + ChromeAdapter) contre le FAUX PR.SOCIAL / FAUX Instagram. La couche « preload » est remplacee par un pont :
+ * la fenetre appelle window.prbot.* -> Node (licence reelle avec cle de TEST, contacts enregistres, Chrome reel).
+ * Ce n'est ni Electron ni le vrai site. Lancer : NODE_PATH=/opt/npm-tools/node_modules node tests/ui-test.js  (SHOTS=dossier pour garder des captures) */
 'use strict';
-const os = require('os'), fs = require('fs'), path = require('path');
-const { chromium } = require('playwright-core');
+const fs = require('fs'), os = require('os'), path = require('path');
+const { chromium } = require('playwright');
 const { startMocks } = require('./mock/servers.js');
-const B = require('../core/browser.js');
-const { CdpAdapter } = require('../core/adapter-cdp.js');
-const { Bot } = require('../core/bot.js');
-const { AppCore } = require('../core/app-core.js');
-const { launchChrome, chromePath, sleep } = require('./helpers.js');
-const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'licence-fixture.json'), 'utf8'));
-
+const { ChromeManager, portFree } = require('../core/cdp.js');
+const { LicenseManager } = require('../core/license.js');
+const V = JSON.parse(fs.readFileSync(path.join(__dirname, 'vectors', 'license-vectors.json'), 'utf8'));
+const tok = n => V.tokens.find(t => t.name === n).token;
 let pass = 0, fail = 0;
 function ck(name, cond, extra) { if (cond) pass++; else { fail++; console.log('  ✗ ECHEC : ' + name + (extra !== undefined ? '  → ' + extra : '')); } }
-const tok = n => fx.tokens.find(t => t.name.indexOf(n) === 0).token;
-async function until(fn, ms, step) { const t0 = Date.now(); while (Date.now() - t0 < (ms || 20000)) { if (await fn()) return true; await sleep(step || 100); } return false; }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const SHOTS = process.env.SHOTS || '';
+if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html');
 
 (async () => {
-  const port = 9300 + Math.floor(Math.random() * 400);
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'prbot-prof-'));
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prbot-data-'));
-  const chrome = await launchChrome(port, profile);
   const m = await startMocks({});
-  const uiBrowser = await chromium.launch({ executablePath: chromePath(), args: ['--no-sandbox', '--disable-gpu'] });
-  const page = await uiBrowser.newPage({ viewport: { width: 1120, height: 760 } });
+  const T0 = Date.now(), clock = { off: 0, get now() { return Date.UTC(2026, 11, 20, 10, 0, 0) + (Date.now() - T0) + this.off; } };
+  const lm = new LicenseManager({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ui-lic-')), pubkeyB64: V.pubkey, seed: V.seeds.dev1, now: () => clock.now, netTime: async () => clock.now, tzOffsetMs: () => 0 });
+  const calls = { open: 0, wa: 0, tg: 0, copyDev: 0, fullscreen: [], notify: [], shots: [], sends: 0, clip: '' };
+  let mgr = null, port = 0;
+  const ensure = async () => {
+    if (mgr && mgr.isConnected()) return;
+    for (port = 9800; !(await portFree(port)); port++);
+    mgr = new ChromeManager({ port, profileDir: fs.mkdtempSync(path.join(os.tmpdir(), 'prbot-ui-')), exe: chromium.executablePath(), prUrl: m.prUrl, igUrl: m.igUrl, prMatch: m.prHost, igMatch: m.igHost,
+      singleUrl: true, gate: () => lm.gateMessage(), extraArgs: ['--headless=new', '--no-sandbox', '--window-size=1000,700', '--force-device-scale-factor=1'] });
+    await mgr.launch(); await mgr.attach();
+  };
+  const impl = {
+    'readClipboard': async () => calls.clip, 'writeClipboard': async t => { calls.clip = t; return true; },
+    'chrome.open': async () => { calls.open++; await ensure(); return { alive: true, ...mgr.status() }; },
+    'chrome.attach': async () => { await ensure(); return { alive: true, ...mgr.status() }; },
+    'chrome.status': async () => mgr ? { alive: true, ...mgr.status() } : { alive: false, connected: false, port },
+    'chrome.disconnect': async () => { if (mgr) mgr.disconnect(); return true; },
+    'chrome.quit': async () => { if (mgr) await mgr.quitBrowser(); mgr = null; return true; },
+    'chrome.screenshot': async (tab, q) => { calls.shots.push(q); return mgr.screenshot(tab, q); },
+    'chrome.io.send': async (tab, method, params, t) => { calls.sends++; return mgr.send(tab, method, params || {}, t); },
+    'chrome.io.probe': async tab => mgr.probe(tab), 'chrome.io.activate': async tab => mgr.activate(tab), 'chrome.io.takeNewWindows': async () => mgr.takeNewWindows(),
+    'chrome.io.setCapture': async on => { mgr.setCapture(!!on); return true; }, 'chrome.io.tabUrl': async tab => mgr.tabUrl(tab), 'chrome.io.readClipboard': async () => calls.clip,
+    'license.info': async () => lm.info(), 'license.activate': async t => lm.activate(t), 'license.sync': async () => lm.info(),
+    'contact.whatsapp': async () => { calls.wa++; return {}; }, 'contact.telegram': async () => { calls.tg++; return { copied: true }; }, 'contact.copyDevice': async () => { calls.copyDev++; return lm.deviceCode(); },
+    'app.info': async () => ({ version: '0.2.0' }), 'app.notify': async (t, b) => { calls.notify.push([t, b]); return true; }, 'app.fullscreen': async on => { calls.fullscreen.push(!!on); return !!on; }
+  };
+
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const ctx = await browser.newContext({ viewport: { width: 1320, height: 860 } });
+  const page = await ctx.newPage();
   const errors = [];
-  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', c => { if (c.type() === 'error') errors.push('console: ' + c.text()); });
+  page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
+  page.on('console', c => { if (c.type() === 'error' && !/favicon|ERR_FILE_NOT_FOUND/.test(c.text())) errors.push('CONSOLE ' + c.text()); });
+  await page.exposeFunction('__api', async (p, args) => { try { return { v: await impl[p](...args) }; } catch (e) { return { err: String(e && e.message || e) }; } });
+  await page.addInitScript(({ paths, opts }) => {
+    const root = { chrome: { io: {} }, license: {}, contact: {}, app: {} };
+    paths.forEach(p => { const parts = p.split('.'); let o = root; parts.slice(0, -1).forEach(k => { o = o[k]; }); o[parts[parts.length - 1]] = async (...a) => { const r = await window.__api(p, a); if (r.err) throw new Error(r.err); return r.v; }; });
+    root.onOpenUrl = () => () => {}; root.chrome.onLog = () => () => {}; root.chrome.onDisconnected = () => () => {};
+    window.prbot = root; window.__prbotTestOpts = opts;
+  }, { paths: Object.keys(impl), opts: { prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, maxTasks: 2 } });
+  const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, n + '.png') }); };
+  const txt = sel => page.$eval(sel, e => e.textContent);
+  const toggle = id => page.click('label:has(#' + id + ')');
+  const setv = async (id, v) => { await page.fill('#' + id, String(v)); await page.dispatchEvent('#' + id, 'change'); };
+  const vis = sel => page.$eval(sel, e => !e.hidden && e.getClientRects().length > 0);
 
+  // =============== 1. demarrage : licence absente -> section Licence, Start refuse
+  await page.goto(INDEX); await page.waitForTimeout(500);
+  ck('titre de la fenêtre', (await page.title()) === 'TurboPR PC');
+  ck('logo OneSpace complet dans l’en-tête (image chargée)', await page.$eval('.brand img', i => i.complete && i.naturalWidth >= 64 && /logo-mark/.test(i.src)));
+  ck('sans licence : la section Licence s’ouvre d’elle-même', await vis('#vLicense'));
+  ck('puce licence : « Licence requise », voyant non vert', (await txt('#licChipT')) === 'Licence requise' && (await page.getAttribute('#licLed', 'data-s')) !== 'ok', (await txt('#licChipT')) + ' / ' + (await page.getAttribute('#licLed', 'data-s')));
+  ck('code appareil de ce PC affiché (TB-…)', (await txt('#devCode')) === 'TB-' + V.codes.dev1, await txt('#devCode'));
+  await page.click('#nav button[data-view=bot]'); await page.click('#bStart'); await page.waitForTimeout(300);
+  ck('« Démarrer » sans licence : renvoyé vers Licence, Chrome jamais ouvert', (await vis('#vLicense')) && calls.open === 0 && calls.sends === 0);
+  await shot('01-licence');
+
+  // ---- jeton : refus puis acceptation
+  await page.fill('#tokenBox', 'jeton invalide'); await page.click('#bActivate'); await page.waitForTimeout(300);
+  ck('jeton illisible : message d’erreur rouge', /illisible|invalide/i.test(await txt('#tokenMsg')) && (await page.$eval('#tokenMsg', e => e.classList.contains('bad'))));
+  await page.fill('#tokenBox', tok('until_2030_dev2')); await page.click('#bActivate'); await page.waitForTimeout(300);
+  ck('jeton d’un autre appareil : message clair', /autre appareil/i.test(await txt('#tokenMsg')), await txt('#tokenMsg'));
+  calls.clip = tok('until_2030_dev1'); await page.click('#bPaste'); await page.waitForTimeout(200);
+  ck('bouton Coller : le jeton arrive dans la case', (await page.inputValue('#tokenBox')) === tok('until_2030_dev1'));
+  await page.click('#bActivate'); await page.waitForTimeout(600);
+  ck('jeton valide : « accepté », vert', /accepté/i.test(await txt('#tokenMsg')) && (await page.$eval('#tokenMsg', e => e.classList.contains('ok'))), await txt('#tokenMsg'));
+  ck('puce licence : active avec durée, voyant vert', /^Licence · \d+ j/.test(await txt('#licChipT')) && (await page.getAttribute('#licLed', 'data-s')) === 'ok', await txt('#licChipT'));
+  ck('la case jeton est vidée après succès', (await page.inputValue('#tokenBox')) === '');
+  await page.click('#bWa'); await page.click('#bTg'); await page.click('#bCopyDev'); await page.waitForTimeout(200);
+  ck('boutons WhatsApp / Telegram / Copier le code appellent l’application', calls.wa === 1 && calls.tg === 1 && calls.copyDev === 1);
+  ck('messages de confirmation WhatsApp / Telegram', /WhatsApp ouvert/.test(await txt('#contactMsg')) || /Telegram ouvert/.test(await txt('#contactMsg')));
+  await shot('02-licence-ok');
+
+  // =============== 2. reglages
+  await page.click('#nav button[data-view=settings]');
+  const get = id => page.inputValue('#' + id);
+  ck('réglages par défaut : écart 3–6, pause 40 / 60–120, limite 0', (await get('sMinGap')) === '3' && (await get('sMaxGap')) === '6' && (await get('sPauseEvery')) === '40' && (await get('sPauseMin')) === '60' && (await get('sPauseMax')) === '120' && (await get('sMaxDay')) === '0');
+  ck('vitesse par défaut : Rapide', (await txt('#kName')) === 'Rapide' && (await page.getAttribute('#kSpeed', 'aria-valuenow')) === '3');
+  await setv('sMinGap', 9); await setv('sMaxGap', 4);
+  ck('écart max ramené au min (9 / 9)', (await get('sMinGap')) === '9' && (await get('sMaxGap')) === '9', (await get('sMinGap')) + '/' + (await get('sMaxGap')));
+  await setv('sMaxDay', 999999); ck('limite bornée à 100000', (await get('sMaxDay')) === '100000');
+  await setv('sMaxDay', 0);
+  await page.click('#lvls button:nth-child(5)'); ck('niveau Ultra Pro par clic', (await txt('#kName')) === 'Ultra Pro');
+  await page.focus('#kSpeed'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); ck('bouton rotatif : flèches bas ×2 → Rapide', (await txt('#kName')) === 'Rapide');
+  await page.keyboard.press('Home'); ck('bouton rotatif : Début → Prudent', (await txt('#kName')) === 'Prudent');
+  await page.$eval('#kSpeed', e => e.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }))); ck('bouton rotatif : molette → Normal', (await txt('#kName')) === 'Normal');
+  await page.click('#lvls button:nth-child(3)');
+  await setv('sMinGap', 1); await setv('sMaxGap', 2); await setv('sPauseEvery', 0);
+  await toggle('sKindLike'); ck('J’aime décoché : le canal du rack suit', !(await page.isChecked('#rkLike')));
+  await toggle('sKindLike'); ck('J’aime recoché : le canal suit', await page.isChecked('#rkLike'));
+  ck('TikTok / X / Facebook : désactivés (non gérés sur PC)', await page.$$eval('.rack .ch.off input, .sw.dis input', l => l.length >= 4 && l.every(i => i.disabled)));
+  await page.click('#sSkin button[data-skin=gamer]'); ck('apparence Gamer appliquée', (await page.getAttribute('html', 'data-skin')) === 'gamer' && await vis('#gamer'));
+  await shot('03-reglages-gamer');
+  await page.click('#bSkin'); ck('bouton « Mode pro » : retour à Pro', (await page.getAttribute('html', 'data-skin')) === 'pro' && !(await vis('#gamer')));
+  await page.reload(); await page.waitForTimeout(500);
+  await page.click('#nav button[data-view=settings]');
+  ck('réglages conservés après rechargement', (await get('sMinGap')) === '1' && (await get('sMaxGap')) === '2' && (await get('sPauseEvery')) === '0' && (await txt('#kName')) === 'Rapide');
+  await page.click('#sMode button[data-mode=integrated]'); await page.waitForTimeout(200);
+  ck('mode fenêtre intégrée : 2 <webview> créées, boutons Chrome cachés', (await page.$$('#stageBody webview')).length === 2 && !(await vis('#chromeRow')));
+  await page.click('#sMode button[data-mode=chrome]'); await page.waitForTimeout(200);
+  ck('retour mode Chrome : boutons Chrome visibles, webviews cachées', (await vis('#chromeRow')) && await page.$$eval('#stageBody webview', l => l.every(w => w.style.display === 'none')));
+  await page.click('.view:not([hidden]) [data-close]');
+
+  // =============== 3. un vrai passage : Ouvrir Chrome puis Demarrer
+  ck('avant Chrome : LED Chrome rouge « fermé »', (await page.getAttribute('#pvChrome i', 'data-s')) === 'bad' && /fermé/.test(await txt('#pvChrome em')));
+  await page.click('#bOpenChrome'); await page.waitForTimeout(2500);
+  ck('Ouvrir Chrome : connecté (LED verte, port)', (await page.getAttribute('#pvChrome i', 'data-s')) === 'ok' && /connecté · port \d+/.test(await txt('#pvChrome em')), await txt('#pvChrome em'));
+  ck('onglets PR.SOCIAL et Instagram reconnus (« Page ouverte »)', /Page ouverte/.test(await txt('#pvPr em')) && /Page ouverte/.test(await txt('#pvIg em')), (await txt('#pvPr em')) + ' / ' + (await txt('#pvIg em')));
+  await page.waitForFunction(() => !document.getElementById('pvImg').hidden, null, { timeout: 8000 }).catch(() => {});
+  ck('aperçu en direct : image JPEG de Chrome affichée', await page.$eval('#pvImg', i => !i.hidden && /^data:image\/jpeg/.test(i.src)));
+  await shot('04-chrome-ouvert');
+
+  // ---- agrandir / plein ecran
+  const box0 = await page.$eval('.stage', e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; });
+  await page.click('#bMax'); await page.waitForTimeout(350);
+  const box1 = await page.$eval('.stage', e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; });
+  ck('Agrandir : l’aperçu prend presque toute la fenêtre', await page.$eval('#app', e => e.classList.contains('maxed')) && box1[0] > 1200 && box1[1] > 600 && box1[0] > box0[0] * 1.5, JSON.stringify([box0, box1]));
+  ck('Agrandir : les autres panneaux sont cachés, la barre du haut reste', !(await vis('#pPrep')) && !(await vis('#nav')) && (await vis('#bStart')));
+  await page.waitForTimeout(1300); ck('Agrandir : captures en meilleure qualité (75)', calls.shots.includes(75), JSON.stringify(calls.shots.slice(-4)));
+  await shot('05-agrandi');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+  ck('Échap : retour à la vue normale', !(await page.$eval('#app', e => e.classList.contains('maxed'))) && (await vis('#pPrep')));
+  await page.keyboard.press('F11'); await page.waitForTimeout(250);
+  ck('F11 : plein écran demandé à l’application + aperçu agrandi', calls.fullscreen[calls.fullscreen.length - 1] === true && await page.$eval('#app', e => e.classList.contains('maxed')));
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+  ck('Échap : quitte aussi le plein écran', calls.fullscreen[calls.fullscreen.length - 1] === false && !(await page.$eval('#app', e => e.classList.contains('maxed'))));
+  await page.dblclick('.stage .sh', { position: { x: 330, y: 12 } }); await page.waitForTimeout(200);
+  ck('double-clic sur la barre de l’aperçu : agrandit', await page.$eval('#app', e => e.classList.contains('maxed')));
+  await page.click('#bMax'); await page.waitForTimeout(200);
+
+  // ---- demarrage reel (2 taches : maxTasks du faux site), on echantillonne les etapes pendant le passage
+  await page.click('#bStart');
+  const seen = new Set(); let sawPause = false, sawCursor = false, started = false;
   const t0 = Date.now();
-  let clockJump = 0, opened = [], clip = '';
-  const mkCore = () => new AppCore({
-    dir: dataDir, B, CdpAdapter, Bot, version: '0.2.0', port, prUrl: m.prUrl, igUrl: m.igUrl || m.prUrl, prHost: m.prHost, igHost: m.igHost,
-    machineId: 'pc-seed-1', pubKeyText: '',
-    now: () => fx.now + (Date.now() - t0) + clockJump, netTime: async () => fx.now + (Date.now() - t0) + clockJump,
-    clipboard: { read: () => clip, write: t => { clip = t; } }, openExternal: async u => { opened.push(u); },
-    licenseCheckMs: 700, botExtra: { speed: 0.12, rnd: () => 0.5 },
-    emit: (ch, d) => { page.evaluate(([c, x]) => window.__emit && window.__emit(c, x), [ch, d]).catch(() => {}); }
-  });
-  let core = mkCore();
+  while (Date.now() - t0 < 90000) {
+    const r = await page.evaluate(() => ({ on: [...document.querySelectorAll('.step.on')].map(e => e.id), stop: document.getElementById('bStop').disabled }));
+    r.on.forEach(i => seen.add(i));
+    if (!r.stop) started = true;
+    if (!sawPause && seen.size >= 2) { await page.click('#bPause'); await page.waitForTimeout(300); sawPause = (await txt('#bPauseT')) === 'Reprendre' && /pause/i.test(await txt('#lcdStatus')); await page.click('#bPause'); await page.waitForTimeout(200); }
+    if (!sawCursor) sawCursor = await mgr.send('pr', 'Runtime.evaluate', { expression: '!!document.getElementById("__prbot_cursor")', returnByValue: true }).then(x => !!x.result.value).catch(() => false);
+    if (started && r.stop) break;
+    await wait(400);
+  }
+  await page.waitForTimeout(500);
+  ck('le robot a terminé ses 2 tâches (maxTasks du test)', (await txt('#lcdSession')) === '2' && /Objectif atteint/.test(await txt('#lcdStatus')), (await txt('#lcdSession')) + ' | ' + (await txt('#lcdStatus')));
+  ck('compteur « aujourd’hui » = 2', (await txt('#lcdDay')) === '2');
+  ck('séquence : au moins 4 étapes différentes allumées pendant le passage', seen.size >= 4, [...seen].join(','));
+  ck('Pause / Reprendre fonctionne (bouton et statut)', sawPause);
+  ck('curseur visible pendant le passage', sawCursor);
+  ck('2 abonnements Instagram faits sur le faux site, 2 vérifications, aucune annulation', m.S.igFollowed.size + m.S.igLiked.size === 2 && m.count('verify') === 2 && m.count('cancel') === 0, m.S.igFollowed.size + '/' + m.S.igLiked.size);
+  ck('boutons : Démarrer actif, Pause / Arrêter inactifs à la fin', !(await page.$eval('#bStart', e => e.disabled)) && (await page.$eval('#bPause', e => e.disabled)) && (await page.$eval('#bStop', e => e.disabled)));
+  ck('notification de fin envoyée', calls.notify.length === 1 && /Objectif/.test(calls.notify[0][1]), JSON.stringify(calls.notify));
+  ck('console : lignes du journal affichées', /Démarrage|Commencer|Lien/.test(await txt('#conBox')) && (await txt('#logBox')).split('\n').length >= 8);
+  ck('aucune action interdite sur le faux site', m.count('BROKEN-LINK-CLICKED') === 0 && m.count('HEADER-SUIVRE-CLICKED') === 0 && m.count('SUGGESTION-SUIVRE-CLICKED') === 0 && m.count('VERIFY-WITHOUT-ACTION') === 0);
+  await shot('06-apres-passage');
+  // statistiques du jour
+  await page.click('#nav button[data-view=stats]'); await page.waitForTimeout(200);
+  ck('stats : 7 barres, « Aujourd’hui : 2 ✓ »', (await page.$$('#bars .bar')).length === 7 && /Aujourd'hui : 2 ✓ \(\d+ abonn\., \d+ likes, 0 comm\.\)/.test(await txt('#statsTxt')), (await txt('#statsTxt')).split('\n')[0]);
+  await shot('07-stats');
+  await page.click('.view:not([hidden]) [data-close]');
 
-  // ---- le « preload » : window.prbot relié au contrôleur
-  const API = ['getAll', 'saveSettings', 'openBrowser', 'browserStatus', 'start', 'pause', 'resume', 'stop', 'activateToken', 'setLicenseKey', 'contact', 'copy'];
-  await page.exposeFunction('__call', (name, args) => { if (!API.includes(name)) throw new Error('API inconnue : ' + name); return core[name](...args); });
-  await page.addInitScript(names => {
-    const L = []; window.__emit = (c, d) => L.forEach(f => f(c, d));
-    const o = { onEvent: f => L.push(f) };
-    names.forEach(n => { o[n] = (...a) => window.__call(n, a); });
-    window.prbot = o;
-  }, API);
-  await page.goto('file://' + path.join(__dirname, '..', 'renderer', 'index.html'));
-  await page.waitForFunction(() => document.getElementById('devCode').textContent.startsWith('TB-'));
-  const txt = async sel => (await page.locator(sel).first().textContent()) || '';
-  const cls = async sel => (await page.locator(sel).first().getAttribute('class')) || '';
-  const tabOn = async () => page.evaluate(() => document.querySelector('.tab.on').id);
+  // ---- limite par jour deja atteinte : le robot ne repart pas
+  await page.click('#nav button[data-view=settings]'); await setv('sMaxDay', 2); await page.click('.view:not([hidden]) [data-close]');
+  await page.click('#bStart'); await page.waitForTimeout(2500);
+  ck('limite du jour (2) déjà atteinte : arrêt immédiat, message clair', /Limite quotidienne/.test(await txt('#lcdStatus')), await txt('#lcdStatus'));
+  ck('aucune nouvelle tâche commencée', m.count('start') === 2, m.count('start') + '');
+  await page.click('#nav button[data-view=settings]'); await setv('sMaxDay', 0); await page.click('.view:not([hidden]) [data-close]');
 
-  // ================= chargement
-  ck('l’interface se charge sans erreur', errors.length === 0, errors.join(' | '));
-  ck('titre, version, logo OneSpace', (await page.title()).includes('OneSpace') && (await txt('#ver')) === '0.2.0' && await page.evaluate(() => document.getElementById('logo').naturalWidth > 100));
-  ck('icône du rack + logo du panneau chargés', await page.evaluate(() => [...document.images].every(i => i.complete && i.naturalWidth > 0)));
-  ck('code appareil affiché (même algorithme que l’APK)', (await txt('#devCode')) === 'TB-' + fx.tags['pc-seed-1'], await txt('#devCode'));
-  ck('au départ : pas de licence, pas de clé', /non installée/.test(await txt('#keyState')) && (await cls('#ledKey')).includes('bad') && (await cls('#ledLic')).includes('bad'));
-  ck('thème gamer par défaut ; 4 réseaux dans le rack, seul Instagram actif', (await page.getAttribute('html', 'data-theme')) === 'gamer' && await page.locator('.rrow').count() === 4 && await page.locator('.rrow.lock .pad:not([disabled])').count() === 0);
-  ck('navigateur : pas encore ouvert dans l’appli, mais le Chromium de test tourne', await B.isUp(port));
+  // ---- mode test : va jusqu'a « Verifier » sans le toucher
+  const v0 = m.count('verify');
+  await page.click('#nav button[data-view=settings]'); await toggle('sTest'); await page.click('.view:not([hidden]) [data-close]');
+  await page.click('#bStart'); await page.waitForFunction(() => /Mode test/.test(document.getElementById('lcdStatus').textContent), null, { timeout: 60000 }).catch(() => {});
+  ck('mode test : arrêt avant « Vérifier », rien envoyé', /Mode test/.test(await txt('#lcdStatus')) && m.count('verify') === v0, await txt('#lcdStatus'));
+  await page.click('#nav button[data-view=settings]'); await toggle('sTest'); await page.click('.view:not([hidden]) [data-close]');
 
-  // ================= démarrer sans licence : refus et bascule sur l’onglet Licence
-  await page.click('#bStart');
-  ck('Démarrer sans licence : refus + onglet Licence ouvert', await until(async () => (await tabOn()) === 'tab-licence', 4000), await tabOn());
-  ck('message « Licence requise » affiché', /Licence requise/.test(await txt('#lStatus')), await txt('#lStatus'));
-  ck('aucune tâche lancée', m.count('start') === 0);
+  // =============== 4. fenetres etroites / larges : pas de debordement horizontal
+  for (const [w, h] of [[1920, 1080], [1320, 860], [980, 700], [820, 700], [600, 800], [420, 820], [360, 700]]) {
+    for (const skin of ['pro', 'gamer']) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.evaluate(s => { document.documentElement.setAttribute('data-skin', s); }, skin);
+      for (const v of ['bot', 'settings', 'license', 'stats', 'log']) {
+        await page.click('#nav button[data-view=' + v + ']'); await page.waitForTimeout(40);
+        const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, ovx: [...document.querySelectorAll('.view:not([hidden])')].map(e => e.scrollWidth - e.clientWidth)[0] }));
+        ck('largeur ' + w + ' ' + skin + ' / ' + v + ' : aucun défilement horizontal', ov.sw <= ov.iw + 1 && ov.ovx <= 1, JSON.stringify(ov));
+      }
+      if (SHOTS && (w === 420 || w === 1920) && skin === 'gamer') { await page.click('#nav button[data-view=bot]'); await shot('08-' + w + '-' + skin); }
+    }
+  }
+  await page.setViewportSize({ width: 1320, height: 860 });
 
-  // ================= clé publique
-  await page.fill('#keyIn', 'ceci n’est pas une clé'); await page.click('#bKey');
-  ck('clé invalide refusée', await until(async () => /invalide/.test(await txt('#keyMsg')), 4000) && (await cls('#keyMsg')).includes('bad'));
-  await page.fill('#keyIn', fx.pub + '\n'); await page.click('#bKey');
-  ck('clé valide installée (voyant vert)', await until(async () => (await cls('#ledKey')).includes('ok'), 4000) && /installée ✔/.test(await txt('#keyState')));
-  ck('clé enregistrée dans le dossier de données', fs.existsSync(path.join(dataDir, 'license_pubkey.txt')));
-
-  // ================= jeton
-  await page.click('#bTok');
-  ck('jeton vide : message', /Collez/.test(await txt('#tokMsg')));
-  const tryTok = async (t, re, label) => { await page.fill('#tokIn', t); await page.click('#bTok'); const ok = await until(async () => re.test(await txt('#tokMsg')), 5000); ck('jeton « ' + label + ' » → ' + re, ok, await txt('#tokMsg')); };
-  await tryTok('n’importe quoi 123', /illisible/, 'illisible');
-  await tryTok(tok('signe par une autre'), /invalide/, 'autre clé');
-  await tryTok(tok('autre appareil'), /autre appareil/, 'autre appareil');
-  await tryTok(tok('date depassee'), /dépassée/, 'date dépassée');
-  await tryTok(tok('ancien format duree'), /ancien format/, 'ancien format');
-  ck('aucun refus n’a activé la licence', (await cls('#licStat')).includes('warn') || (await cls('#licStat')).includes('bad'));
-  await tryTok(tok('v5 date + heure limite'), /accepté/, 'valable (v5, 12:00)');
-  ck('licence active : bandeau vert, voyants, jours restants', (await cls('#licStat')).includes('ok') && /Licence active/.test(await txt('#licStat')) && (await cls('#ledLic')).includes('ok') && /licence \d+ j/.test(await txt('#licTxt')), await txt('#licTxt'));
-  ck('champ jeton vidé après succès', (await page.inputValue('#tokIn')) === '');
-  const licExp = core.lic.expiresAt();
-  await tryTok(tok('v4 date limite'), /accepté/, 'v4 (fin de journée) : prolonge');
-  ck('un jeton plus long prolonge la licence', core.lic.expiresAt() > licExp);
-
-  // ================= réglages (potentiomètres, pads, interrupteurs)
-  await page.click('[data-tab=reglages]');
-  const knob = k => page.locator('.knobbox[data-key=' + k + '] .knob');
-  const num = k => page.locator('.knobbox[data-key=' + k + '] input');
-  const rd = k => page.locator('.knobbox[data-key=' + k + '] .rd');
-  await knob('speed').focus(); await page.keyboard.press('ArrowUp');
-  ck('vitesse : flèche haut → « Rapide » (niveau 3)', await until(() => core.settings.speed === 3, 3000) && (await txt('#lSpeed')) === 'Rapide' && (await rd('speed').textContent()) === 'Rapide');
-  await page.keyboard.press('End');
-  ck('vitesse : Fin → « Ultra Pro »', await until(() => core.settings.speed === 5, 3000) && (await txt('#lSpeed')) === 'Ultra Pro');
-  await page.keyboard.press('Home');
-  ck('vitesse : Début → « Prudent »', await until(() => core.settings.speed === 1, 3000));
-  for (let i = 0; i < 1; i++) await page.keyboard.press('ArrowUp');
-  ck('vitesse : retour à « Normal »', await until(() => core.settings.speed === 2, 3000));
-  const box = await knob('minGapS').boundingBox();
-  const v0 = +(await num('minGapS').inputValue());
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 70, { steps: 8 }); await page.mouse.up();
-  const v1 = +(await num('minGapS').inputValue());
-  ck('potentiomètre « attente min » : glisser vers le haut augmente la valeur (' + v0 + ' → ' + v1 + ')', v1 > v0 && await until(() => core.settings.minGapS === v1 || core.settings.minGapS >= v0, 3000));
-  await knob('minGapS').hover(); await page.mouse.wheel(0, 120);
-  ck('molette : diminue la valeur', await until(async () => +(await num('minGapS').inputValue()) < v1, 3000));
-  await num('minGapS').fill('1'); await num('minGapS').dispatchEvent('change');
-  await num('maxGapS').fill('1'); await num('maxGapS').dispatchEvent('change');
-  ck('attente min/max saisies à 1 s (enregistrées)', await until(() => core.settings.minGapS === 1 && core.settings.maxGapS === 1, 3000) && (await rd('minGapS').textContent()) === '1 s');
-  await num('maxGapS').fill('0'); await num('maxGapS').dispatchEvent('change');
-  ck('valeur hors limites corrigée (max ≥ 1)', await until(async () => core.settings.maxGapS >= 1 && +(await num('maxGapS').inputValue()) >= 1, 3000));
-  await num('maxGapS').fill('1'); await num('maxGapS').dispatchEvent('change');
-  await num('pauseEvery').fill('0'); await num('pauseEvery').dispatchEvent('change');
-  ck('« pause toutes les » à 0 = jamais', await until(() => core.settings.pauseEvery === 0, 3000) && (await rd('pauseEvery').textContent()) === 'jamais');
-  await num('maxPerDay').fill('3'); await num('maxPerDay').dispatchEvent('change');
-  ck('limite par jour = 3', await until(() => core.settings.maxPerDay === 3, 3000) && (await rd('maxPerDay').textContent()).startsWith('3'));
-  await page.check('#oCursor', { force: true }).catch(() => {});
-  await page.locator('label:has(#oOnTop)').click(); await page.locator('label:has(#oSound)').click();
-  ck('interrupteurs : toujours au-dessus activé, sons coupés', await until(() => core.settings.onTop === true && core.settings.sound === false, 3000));
-  await page.selectOption('#oTheme', 'studio');
-  ck('thème Studio appliqué à l’interface et enregistré', (await page.getAttribute('html', 'data-theme')) === 'studio' && await until(() => core.settings.theme === 'studio', 3000));
-  await page.selectOption('#oTheme', 'gamer');
-  await page.click('[data-tab=robot]');
-  await page.selectOption('#oBrowser', 'Edge');
-  ck('navigateur préféré enregistré', await until(() => core.settings.browser === 'Edge', 3000));
-  await page.selectOption('#oBrowser', 'auto');
-  await page.click('[data-tab=reglages]');
-  await page.screenshot({ path: path.join(os.tmpdir(), 'prbot-ui-reglages.png') });
-  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'));
-  ck('settings.json écrit sur disque', saved.maxPerDay === 3 && saved.minGapS === 1 && saved.onTop === true && saved.theme === 'gamer');
-  await page.click('#bReset');
-  ck('« Valeurs par défaut » : tout revient comme l’APK', await until(() => core.settings.maxPerDay === 0 && core.settings.minGapS === 3 && core.settings.pauseEvery === 40 && core.settings.speed === 2 && core.settings.onTop === false, 3000));
-  // on remet l'essentiel pour les essais en vrai navigateur
-  await num('minGapS').fill('1'); await num('minGapS').dispatchEvent('change'); await num('maxGapS').fill('1'); await num('maxGapS').dispatchEvent('change');
-  await num('pauseEvery').fill('0'); await num('pauseEvery').dispatchEvent('change'); await num('maxPerDay').fill('3'); await num('maxPerDay').dispatchEvent('change');
-  await page.locator('label:has(#oSound)').click();
-  await until(() => core.settings.maxPerDay === 3 && core.settings.minGapS === 1 && core.settings.sound === false, 3000);
-
-  // ================= contact WhatsApp / Telegram
-  await page.click('[data-tab=licence]');
-  await page.click('#bWa2');
-  ck('WhatsApp : lien wa.me avec le message ET le code appareil', await until(() => opened.length === 1, 3000) && opened[0].startsWith('https://wa.me/') && decodeURIComponent(opened[0]).includes('TB-' + fx.tags['pc-seed-1']) && /\/wa\.me\/\d{8,15}\?text=/.test(opened[0]), opened[0]);
-  await page.click('#bTg');
-  ck('Telegram : t.me ouvert et message copié (avec le code appareil)', await until(() => opened.length === 2, 3000) && /^https:\/\/t\.me\/[A-Za-z0-9_]+$/.test(opened[1]) && clip.includes('TB-' + fx.tags['pc-seed-1']), opened[1] + ' | ' + clip);
-  await page.click('#bCopyDev');
-  ck('bouton Copier : code appareil dans le presse-papiers', await until(() => clip === 'TB-' + fx.tags['pc-seed-1'], 3000));
-  const bad = await core.contact('http://evil.example/x');
-  ck('seuls WhatsApp / Telegram sont ouvrables (liste blanche)', bad.ok === false && opened.length === 2);
-
-  // ================= navigateur
-  await page.click('[data-tab=robot]');
-  await page.click('#bOpen');
-  ck('« Ouvrir le navigateur » : déjà ouvert → message, pas de second navigateur', await until(async () => /déjà ouvert/.test(await txt('#miniLog')), 6000));
-  ck('voyant navigateur vert', await until(async () => (await cls('#ledBr')).includes('ok') && /ouvert/.test(await txt('#brTxt')), 6000));
-
-  // ================= robot : 1re série (limite du jour = 3)
-  const nPages0 = (await (async () => { const l = await B.attach({ port, prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, igUrl: m.igUrl || m.prUrl }); const n = l.context.pages().length; await l.browser.close(); return n; })());
-  await page.click('#bStart');
-  ck('le robot démarre (statut « en marche », Démarrer grisé, Pause/Stop actifs)', await until(async () => /en marche/.test(await txt('#fStat')), 20000) && await page.isDisabled('#bStart') && !(await page.isDisabled('#bPause')) && !(await page.isDisabled('#bStop')), await txt('#fStat'));
-  ck('séquenceur : une phase est allumée', await until(async () => (await page.locator('.ph-pad.on').count()) === 1, 15000));
-  ck('l’attente entre deux tâches (réglage APK) est visible dans le statut', await until(async () => /Attente de 1 s/.test(await txt('#lStatus')) || core.counters.count >= 1, 90000, 50));
-  const ended = await until(async () => !core.bot.running, 170000, 250);
-  ck('la limite du jour (3) arrête le robot', ended && core.bot.stats.done === 3, 'faites=' + (core.bot && core.bot.stats.done) + ' statut=' + (core.bot && core.bot.status));
-  ck('statut « Objectif atteint » affiché', /Objectif atteint/.test(await txt('#lStatus')), await txt('#lStatus'));
-  await page.waitForFunction(() => !document.getElementById('bStart').disabled, null, { timeout: 8000 }).catch(() => {});
-  ck('Démarrer de nouveau actif, Pause / Stop grisés', !(await page.isDisabled('#bStart')) && await page.isDisabled('#bPause') && await page.isDisabled('#bStop'));
-  ck('compteur « Aujourd’hui » = 3 (écran et disque)', (await txt('#lToday')) === '3' && core.counters.count === 3 && JSON.parse(fs.readFileSync(path.join(dataDir, 'counters.json'), 'utf8')).count === 3, await txt('#lToday'));
-  ck('VU-mètre « Faites » = 3', (await txt('#cDone')) === '3');
-  const started1 = m.events.filter(e => e.type === 'start').map(e => e.id).sort();
-  ck('seulement des tâches Instagram (abonnement / J’aime) : ids 3, 5, 8 (les mieux payés d’abord)', JSON.stringify(started1) === JSON.stringify([3, 5, 8]), JSON.stringify(started1));
-  ck('3 vérifications envoyées, aucune annulation', m.count('verify') === 3 && m.count('cancel') === 0);
-  ck('jamais « Le lien ne fonctionne pas », jamais Suivre d’en-tête / de suggestion', m.count('BROKEN-LINK-CLICKED') === 0 && m.count('HEADER-SUIVRE-CLICKED') === 0 && m.count('SUGGESTION-SUIVRE-CLICKED') === 0 && m.count('VERIFY-WITHOUT-ACTION') === 0);
-  ck('le navigateur reste ouvert après l’arrêt du robot, sans onglet parasite', await B.isUp(port));
-  const linkChk = await B.attach({ port, prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, igUrl: m.igUrl || m.prUrl });
-  ck('onglets PR.SOCIAL / Instagram toujours là, pas d’onglet en trop', linkChk.context.pages().length === nPages0, linkChk.context.pages().length + ' ≠ ' + nPages0 + ' : ' + linkChk.context.pages().map(p => p.url()).join(' | '));
-  const cur = await linkChk.pages.pr.evaluate(() => ({ has: !!document.getElementById('__prbot_cursor'), moves: window.__prcur ? window.__prcur.moves : 0 }));
-  ck('le curseur visible était bien actif dans le navigateur (réglage « Curseur visible »)', cur.has && cur.moves >= 3, JSON.stringify(cur));
-  await linkChk.browser.close();
-  ck('journal : lignes du robot recopiées dans l’interface', /Démarrage du bot PR\.SOCIAL/.test(await page.evaluate(() => document.getElementById('logbox').textContent)) && /Tâche envoyée/.test(await page.evaluate(() => document.getElementById('logbox').textContent)));
-  await page.screenshot({ path: path.join(os.tmpdir(), 'prbot-ui-robot-fin.png') });
-
-  // ================= limite atteinte : un nouveau Démarrer est refusé
-  await page.click('#bStart');
-  ck('limite du jour atteinte : démarrage refusé avec message', await until(async () => /Limite du jour/.test(await txt('#lStatus')), 6000) && !core.bot.running, await txt('#lStatus'));
-
-  // ================= 2e série : « J’aime » décoché → rien à faire (il ne reste que des J’aime), le robot n’en fait aucun
-  const likes0 = m.S.igLiked.size, starts0 = m.count('start');
-  await page.click('[data-tab=reglages]'); await num('maxPerDay').fill('0'); await num('maxPerDay').dispatchEvent('change');
-  await page.click('[data-tab=robot]'); await page.click('#oLike');
-  ck('J’aime décoché (pad éteint, enregistré)', (await page.getAttribute('#oLike', 'aria-pressed')) === 'false' && await until(() => core.settings.kindLike === false, 3000));
-  await until(() => core.settings.maxPerDay === 0, 3000);
-  await page.click('#bStart');
-  ck('2e série : le robot redémarre (limite du jour supprimée)', await until(async () => /en marche/.test(await txt('#fStat')), 20000));
-  await sleep(9000);
-  ck('sans « J’aime » : aucune tâche J’aime commencée ni faite', m.count('start') === starts0 && m.S.igLiked.size === likes0, starts0 + '→' + m.count('start') + ' / ' + likes0 + '→' + m.S.igLiked.size);
-  await page.click('#bStop');
-  ck('Stop : « Arrêté par l’utilisateur », boutons remis', await until(async () => /Arrêté par l’utilisateur/.test(await txt('#lStatus')) && !core.bot.running, 20000) && await until(async () => !(await page.isDisabled('#bStart')), 8000));
-
-  // ================= 3e série : « J’aime » recoché, Pause / Reprendre / Stop
-  await page.click('#oLike');
-  ck('J’aime de nouveau coché', (await page.getAttribute('#oLike', 'aria-pressed')) === 'true' && await until(() => core.settings.kindLike === true, 3000));
-  await page.click('#bStart');
-  ck('3e série : le robot redémarre', await until(async () => /en marche/.test(await txt('#fStat')), 20000));
-  await page.click('#bPause');
-  ck('Pause : statut « En pause », bouton « Reprendre »', await until(async () => /pause/i.test(await txt('#lStatus')) && (await txt('#bPauseT')) === 'Reprendre', 8000) && (await txt('#fStat')) === 'Robot en pause');
-  const likesP = m.S.igLiked.size; await sleep(3500);
-  ck('pendant la pause : aucun nouveau « J’aime »', m.S.igLiked.size === likesP, likesP + ' → ' + m.S.igLiked.size);
-  await page.click('#bPause');
-  ck('Reprendre : le robot repart', await until(async () => (await txt('#bPauseT')) === 'Pause' && (await txt('#fStat')) === 'Robot en marche', 8000));
-  ck('les deux « J’aime » restants sont faits (ids 4 et 6)', await until(() => m.S.igLiked.has('p1') && m.S.igLiked.has('p2'), 120000, 200), JSON.stringify([...m.S.igLiked]));
-  await until(() => core.counters.count >= 5, 60000, 200);
-  await page.click('#bStop');
-  ck('Stop pendant que le robot tourne', await until(async () => /Arrêté par l’utilisateur/.test(await txt('#lStatus')) && !core.bot.running, 20000) && await until(async () => !(await page.isDisabled('#bStart')), 8000));
-  ck('le navigateur est toujours ouvert après Stop', await B.isUp(port));
-  ck('compteur du jour = 5 tâches (3 abonnements + 2 J’aime)', core.counters.count === 5 && core.counters.total === 5, core.counters.count + '/' + core.counters.total);
-
-  // ================= persistance après redémarrage de l’application (licence encore valide)
-  await core.shutdown();
-  core = mkCore();
-  const all = await core.getAll();
-  ck('redémarrage : réglages, compteurs, clé et licence conservés', all.settings.kindLike === true && all.settings.minGapS === 1 && all.today === 5 && all.license.hasKey && all.license.deviceCode === 'TB-' + fx.tags['pc-seed-1'] && all.license.active === true, JSON.stringify([all.settings.minGapS, all.today, all.license.active]));
-
-  // ================= expiration de la licence PENDANT que le robot tourne
-  await page.click('[data-tab=robot]');
-  await page.click('#bStart');
-  ck('4e série : le robot redémarre', await until(async () => /en marche/.test(await txt('#fStat')), 20000));
-  clockJump = core.lic.expiresAt() - fx.now + 3600 * 1000 - (Date.now() - t0);      // l'horloge saute 1 h après la fin de licence
-  ck('licence expirée en cours de route : le robot s’arrête tout seul', await until(async () => !core.bot.running && /Licence expirée/.test(core.bot.status), 15000, 200), core.bot.status + ' running=' + core.bot.running);
-  await sleep(1200);
-  ck('le statut « Licence expirée » reste affiché (pas écrasé par une tâche en vol)', /Licence expirée/.test(core.bot.status), core.bot.status);
-  ck('interface : licence rouge « requise », message d’expiration', await until(async () => (await cls('#ledLic')).includes('bad') && /requise/.test(await txt('#licTxt')), 8000) && /expirée/.test(await txt('#licStat')), await txt('#licStat'));
-  await page.click('#bStart');
-  ck('Démarrer refusé tant que la licence est expirée', await until(async () => (await tabOn()) === 'tab-licence' && /Licence requise/.test(await txt('#lStatus')), 6000));
-  clockJump = 0;
-  await core.shutdown();
-  core = mkCore();
-  const all2 = await core.getAll();
-  ck('après redémarrage et horloge « revenue en arrière » : licence toujours refusée (anti-retour d’horloge), clé conservée', all2.license.hasKey && all2.license.active === false, JSON.stringify([all2.license.hasKey, all2.license.active, all2.license.text]));
-  ck('aucune erreur JavaScript pendant tout le test', errors.length === 0, errors.join(' | '));
-
-  await page.screenshot({ path: path.join(os.tmpdir(), 'prbot-ui-final.png') });
-  await uiBrowser.close(); m.close(); chrome.kill('SIGKILL'); await sleep(300);
-  for (const d of [profile, dataDir]) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { /* ignore */ } }
-  console.log('\nInterface + contrôleur + vrai navigateur : ' + pass + ' vérifications, ' + fail + ' échec(s)');
+  ck('aucune erreur JavaScript dans la fenêtre', errors.length === 0, errors.slice(0, 3).join(' | '));
+  try { if (mgr) await mgr.quitBrowser(); } catch (e) { /* ignore */ }
+  await browser.close(); m.close();
+  console.log('\nInterface (vraie page + vrai robot + vrai Chromium + faux sites) : ' + (pass + fail) + ' vérifications, ' + fail + ' échec(s)');
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error(e); process.exit(2); });
+})().catch(e => { console.log('EXCEPTION', e && e.stack || e); process.exit(2); });
