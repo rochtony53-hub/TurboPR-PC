@@ -1,51 +1,62 @@
-# PR Bot PC (version Windows)
+# TurboPR PC (OneSpace)
 
-Robot de bureau pour **PR.SOCIAL** (version PC du robot TurboBot Android). Pour l'instant : **abonnements et J'aime Instagram** uniquement.
-C'est une application **Electron** avec deux `<webview>` (PR.SOCIAL et Instagram) : le robot lit les pages, clique avec de **vrais évènements de souris**, fait défiler les zones qui défilent, et suit le même flux que l'APK.
+Version Windows du robot **TurboPR** pour **PR.SOCIAL** : **abonnements et J'aime Instagram** uniquement (pas de commentaires, ni TikTok / X / Facebook pour l'instant).
 
-> **v0.1.0 — non testé sur le vrai site ni dans un vrai Electron** (aucun des deux n'est joignable depuis l'environnement où il a été écrit).
-> Ce qui a été testé : le « cerveau » (`core/`) et l'adapter (`renderer/adapter-electron.js`, sur de faux webviews) contre un **faux** PR.SOCIAL + un **faux** Instagram
-> dessinés d'après vos captures d'écran (Edge, pr.social/tasks), en fenêtre **étroite** (fiche en fenêtre modale) et **large** (3 colonnes).
-> Pas de système de licence dans cette version.
+**Nouveau en 0.2.0 — le robot pilote VOTRE navigateur** (Chrome, Edge ou Brave, profil dédié « navigateur-profil »).
+Vous vous connectez vous-même à PR.SOCIAL et à Instagram (et vous validez Cloudflare vous-même, comme n'importe quel visiteur) ;
+le robot ne se branche sur le navigateur qu'au moment de **▶ Démarrer**. Il ne change pas l'identité du navigateur et ne contourne aucune protection.
 
-## Le flux (mêmes dingana que l'APK)
-| Étape | Ce que le robot reconnaît à l'écran | Ce qu'il fait |
+> **Ce qui est testé et ce qui ne l'est pas.** Testé ici : tout le « cerveau » (`core/`), le contrôleur, la licence (jetons générés par le vrai codec Java de l'APK),
+> et l'interface réelle dans un **vrai Chromium** piloté par le protocole de débogage (CDP), contre un **faux** PR.SOCIAL et un **faux** Instagram dessinés d'après vos captures.
+> **Pas testé** : le vrai site PR.SOCIAL, le vrai Instagram, Electron lui-même, l'installeur Windows (NSIS) et votre vrai jeton d'administrateur. Premier essai réel = surveillez, et envoyez le Journal si quelque chose ne va pas.
+
+## Installer
+1. Récupérez `TurboPR-PC-Setup-0.2.0.exe` (installeur : choix du dossier, raccourci Bureau + menu Démarrer, désinstallation propre) ou `TurboPR-PC-0.2.0-portable.exe` (rien à installer).
+2. Lancez **TurboPR PC** (icône OneSpace).
+3. Onglet **Licence** : voir plus bas (clé publique une seule fois + jeton).
+4. Onglet **Robot** : **1 · Ouvrir le navigateur** → connectez-vous à PR.SOCIAL et à Instagram dans ce navigateur (Cloudflare : à vous de le valider) → **2 · ▶ Démarrer**.
+
+## Licence et jetons (même système que l'APK)
+- **Code appareil** `TB-XXXX-XXXX` affiché dans l'onglet Licence : envoyez-le à l'administrateur (boutons **WhatsApp** / **Telegram** : le message avec votre code est prêt).
+- **Jeton** : collez-le dans la case puis **Activer**. Mêmes règles que l'APK : liés à l'appareil, signature ECDSA P-256, durées / date limite / heure limite, jeton plus long = prolonge, heure réseau (HTTPS), détection de retour en arrière de l'horloge.
+- **Clé publique** (`license_pubkey.txt`) : la même que celle de l'APK. Collez-la **une seule fois** dans l'onglet Licence (ou remplacez le fichier `license_pubkey.txt` du projet avant de construire l'installeur). Sans clé, aucun jeton ne peut être vérifié.
+- Le robot revérifie la licence pendant qu'il tourne : licence expirée ou horloge reculée → arrêt tout seul.
+
+## Réglages (mêmes que l'APK)
+Vitesse (Prudent / Normal / Rapide / Turbo / Ultra Pro) · limite par jour · attente min / max entre deux tâches · pause de repos toutes les N tâches (min / max) · curseur visible · toujours au-dessus · sons · thème **Gamer** (néon) ou **Studio** (orange) · navigateur préféré. Raccourcis : `1`–`5` onglets, `Espace` pause / reprise, `Ctrl+Entrée` démarrer. Bouton **Valeurs par défaut** = ceux de l'APK.
+
+## Le flux (mêmes étapes que l'APK)
+| Étape | Ce que le robot reconnaît | Ce qu'il fait |
 |---|---|---|
-| **TÂCHE** | lignes « Abonnement / J'aime sur Instagram — @compte · places : N — $récompense », pagination « 81–87 sur 87 », « Fin de la liste. » | choisit la 1re ligne utile (Instagram, abonnement ou J'aime, places > 0) ; fait défiler la liste, passe à la page suivante, recharge si rien |
-| **COMMENCÉ** | fiche de la tâche (fenêtre modale ou panneau de droite), bouton « Commencer · $… », puis badge « En cours » | lit le type (cartes « Ouvrez le profil et suivez-le » / « …aimez-la »), refuse les commentaires, les autres réseaux et toute tâche qui demande une capture d'écran ; appuie sur « Commencer » |
-| **LIEN** | carte du lien `www.instagram.com/…` (texte coupé par « … ») | clique la carte : l'adresse de la nouvelle fenêtre est interceptée (jamais d'onglet parasite), chargée dans l'onglet Instagram ; « Suivre » (jamais « Suivi(e) », « Demandé », ni le « Suivre » d'une suggestion ou de l'en-tête d'une publication) ou le cœur du post (barre d'actions, pas celui d'un commentaire) |
-| **VÉRIFICATION** | « Vérifier mon abonnement / J'aime », « Revérifier », « Le service de vérification est occupé » | revient à PR.SOCIAL, appuie sur Vérifier ; si « occupé » : Revérifier (4 essais, attentes croissantes) |
-| **SUIVANTE** | « En vérification », « Tâche suivante → » | compte la tâche, appuie sur « Tâche suivante » |
+| **TÂCHE** | lignes « Abonnement / J'aime sur Instagram — @compte · places : N — $récompense » | choisit la meilleure ligne utile (Instagram, abonnement ou J'aime, places > 0), fait défiler / change de page / recharge si besoin |
+| **COMMENCÉ** | fiche de la tâche (fenêtre modale ou panneau) | lit le type, refuse commentaires, autres réseaux et tâches « capture d'écran » ; appuie sur « Commencer » |
+| **LIEN** | carte du lien `www.instagram.com/…` | clique la carte (l'adresse du nouvel onglet est interceptée, jamais d'onglet parasite) ; « Suivre » (jamais « Suivi(e) », « Demandé », ni une suggestion) ou le cœur de la publication |
+| **VÉRIFICATION** | « Vérifier mon abonnement / J'aime », « Revérifier », « service occupé » | revient à PR.SOCIAL, vérifie ; si occupé : Revérifier (4 essais) |
+| **SUIVANTE** | « Tâche suivante → » | compte la tâche et passe à la suivante |
 
-Interdits : **jamais** « Le lien ne fonctionne pas » ; « Annuler la tâche » seulement pour abandonner une tâche impossible (profil indisponible, Suivre/J'aime sans effet après 2 essais, lien introuvable).
-Aussi gérés : bandeau « Tâche en cours — Continuer », « Un peu trop vite » (attente), « Aucune tâche pour le moment », connexion PR.SOCIAL / Instagram demandée (le robot se met en attente, vous vous connectez dans l'onglet), « Action bloquée » Instagram (arrêt).
+Interdits : **jamais** « Le lien ne fonctionne pas » ; jamais de désabonnement ; « Annuler la tâche » seulement pour une tâche impossible. « Action bloquée » Instagram → arrêt immédiat.
 
-## Utilisation
-1. Lancez `PRBot-PC-x.y.z.exe` (portable, rien à installer).
-2. Onglet **Instagram** : connectez-vous une fois (la session est gardée). Onglet **PR.SOCIAL** : connectez-vous.
-3. Cochez Abonnement et/ou J'aime, choisissez la vitesse (Rapide / Normal / Sûr), « Max » (0 = illimité), puis **Démarrer**.
-4. La barre du haut montre l'étape (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), le message du robot et les compteurs ✔ faites / ✖ annulées / ⤼ ignorées. **Journal** → **Copier** pour m'envoyer ce qui s'est passé.
-5. Fenêtre rétrécie : la barre se compacte, et PR.SOCIAL passe lui-même en colonne unique (fiche en fenêtre modale) ; le robot lit les deux mises en page.
-
-## Construire l'exe (GitHub Actions, depuis Termux)
+## Construire l'installeur (GitHub Actions, depuis Termux)
+Le workflow `.github/workflows/build-win.yml` construit l'**installeur NSIS** et l'exe **portable** (artefact `prbot-pc-win`) :
 ```
-git init -b main && git add -A && git commit -m "PR Bot PC 0.1.0"
-gh repo create PRBot-PC --private --source . --push
-gh run watch
-rm -rf ~/tmp-exe && gh run download -n prbot-pc-win -D ~/tmp-exe
+cd ~/TurboPR-PC && git add -A && git commit -m "TurboPR PC 0.2.0" && git push && sleep 60 && gh run list -L 1
+for i in 1 2 3 4 5 6 7 8; do rm -rf ~/tmp-exe; gh run download -n prbot-pc-win -D ~/tmp-exe && break; sleep 8; done
 cp ~/tmp-exe/*.exe ~/storage/downloads/
 ```
-Ensuite transférez le `.exe` sur le PC. En local (avec Node 20 sur Windows) : `npm install` puis `npm start` (ou `npm run dist`).
+En local (Windows, Node 20) : `npm install`, `npm start` (essai) ou `npm run dist` (installeur + portable dans `dist/`).
 
 ## Tests
-`npm i playwright` (une fois ; le navigateur Chromium de Playwright est nécessaire) puis `npm test` :
-- `tests/run.js` : 9 scénarios × faux PR.SOCIAL / faux Instagram (étroit 900×600, large 1366×768, occupé→Revérifier, pagination, profil indisponible→annulation, tâche déjà en cours, sans `role=dialog`, connexion Instagram, Suivre sans effet) : 65 vérifications.
-- `tests/electron-adapter-test.js` : l'adapter Electron sur de faux `<webview>` : 8 vérifications.
+`npm i` puis `npm test` (Chromium de Playwright nécessaire : `npx playwright install chromium`) :
+- `tests/run.js` — le cerveau contre faux PR.SOCIAL / faux Instagram (9 scénarios, 65 vérifications).
+- `tests/license-test.js` — la licence JS contre des jetons produits par le vrai codec Java de l'APK (`tests/fixtures/GenTokens.java`).
+- `tests/settings-test.js` — réglages (mêmes valeurs par défaut que l'APK).
+- `tests/cdp-test.js` — connexion CDP à un vrai Chromium : onglets, curseur, onglet parasite refermé, déconnexion sans fermer le navigateur.
+- `tests/ui-test.js` — l'interface réelle + le contrôleur + un vrai navigateur : licence, réglages, WhatsApp / Telegram, séries de tâches, Pause / Stop, expiration en cours de route.
 
 ## Fichiers
-`core/rules.js` (règles pures, portées de `Rules.java`) · `core/pagescript.js` (lecture de page : textes, boutons, icônes, zones défilables, voile/modale) · `core/bot.js` (états) · `renderer/` (barre, onglets, adapter) · `main.js` / `preload.js` (Electron : webviews isolés, nouvelles fenêtres refusées et transmises au robot).
+`core/` (rules, pagescript, bot, cursor, adapter-cdp, browser, license, settings, app-core) · `renderer/` (interface) · `main.js` / `preload.js` (Electron, fenêtre isolée) · `build/` (icônes, images de l'installeur) · `license_pubkey.txt` (clé publique fournie par l'administrateur).
 
 ## Limites connues
-- Les textes de PR.SOCIAL viennent de vos captures et de l'APK ; si le site change un libellé, le robot n'agira pas (il se met en attente et l'écrit dans le Journal).
+- Les textes de PR.SOCIAL viennent de vos captures et de l'APK ; si le site change un libellé, le robot attend et l'écrit dans le Journal.
 - Instagram Web peut demander des vérifications ou limiter le compte : le robot s'arrête sur « Action bloquée ».
-- Pas encore : commentaires, X / TikTok / Facebook, tâches avec capture d'écran, licence.
+- Fermez les autres fenêtres du navigateur « TurboPR » avant « Ouvrir le navigateur » si le port de débogage ne répond pas.

@@ -1,49 +1,66 @@
-/* PR Bot PC : processus principal Electron. Fenetre unique + deux <webview> (PR.SOCIAL et Instagram) dans le renderer. */
+/* TurboPR PC : processus principal Electron (v0.2).
+ * PR.SOCIAL et Instagram s'ouvrent dans VOTRE navigateur (Chrome / Edge / Brave, profil dédié) : vous vous y connectez vous-même (Cloudflare compris) ;
+ * le robot s'y connecte seulement au moment de « Démarrer ». Toute la logique est dans core/app-core.js (testée avec un vrai navigateur). */
 'use strict';
-const { app, BrowserWindow, ipcMain, clipboard, session } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const B = require('./core/browser.js');
+const { CdpAdapter } = require('./core/adapter-cdp.js');
+const { Bot } = require('./core/bot.js');
+const { AppCore } = require('./core/app-core.js');
+const Settings = require('./core/settings.js');
 
-const PARTS = ['persist:prsocial', 'persist:instagram'];
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + process.versions.chrome + ' Safari/537.36';
-const ALLOWED = /^(https:\/\/([a-z0-9-]+\.)*(pr\.social|instagram\.com)(\/|$)|https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)|about:blank)/i;
-let win = null;
+app.setAppUserModelId('mg.prbot.pc');          // icône et regroupement corrects dans la barre des tâches Windows
+let win = null, core = null;
+
+function send(ch, data) {
+  if (win && !win.isDestroyed()) win.webContents.send('ev', ch, data);
+  if (ch === 'settings' && win && !win.isDestroyed()) { try { win.setAlwaysOnTop(!!data.onTop); } catch (e) { /* ignore */ } }
+}
+function bundledKey() { try { return fs.readFileSync(path.join(__dirname, 'license_pubkey.txt'), 'utf8'); } catch (e) { return ''; } }
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1280, height: 840, minWidth: 380, minHeight: 480, title: 'PR Bot PC', backgroundColor: '#0f1115', autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true, contextIsolation: true, nodeIntegration: false }
+    width: 1120, height: 760, minWidth: 880, minHeight: 600, title: 'TurboPR PC · OneSpace', backgroundColor: '#06050a', autoHideMenuBar: true,
+    icon: path.join(__dirname, 'renderer', 'assets', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
-  win.setMenuBarVisibility(false);
+  win.removeMenu();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  // les <webview> : pas de preload / node, uniquement PR.SOCIAL et Instagram (ou un faux site local pour les essais)
-  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    delete webPreferences.preload; delete webPreferences.preloadURL;
-    webPreferences.nodeIntegration = false; webPreferences.contextIsolation = true; webPreferences.sandbox = true;
-    if (!ALLOWED.test(params.src || 'about:blank')) event.preventDefault();
-  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.once('ready-to-show', () => { try { win.setAlwaysOnTop(!!core.settings.onTop); } catch (e) { /* ignore */ } });
   win.on('closed', () => { win = null; });
 }
 
-// toute ouverture de nouvelle fenetre (window.open / target=_blank) dans un webview : REFUSEE, l'adresse est envoyee au bot
-app.on('web-contents-created', (_e, contents) => {
-  if (contents.getType() === 'webview') {
-    contents.setWindowOpenHandler(({ url }) => {
-      if (win && !win.isDestroyed()) win.webContents.send('open-url', url);
-      return { action: 'deny' };
+function handlers() {
+  ipcMain.handle('getAll', () => core.getAll());
+  ipcMain.handle('saveSettings', (_e, p) => core.saveSettings(p));
+  ipcMain.handle('openBrowser', () => core.openBrowser());
+  ipcMain.handle('browserStatus', () => core.browserStatus());
+  ipcMain.handle('start', () => core.start());
+  ipcMain.handle('pause', () => core.pause());
+  ipcMain.handle('resume', () => core.resume());
+  ipcMain.handle('stop', () => core.stop());
+  ipcMain.handle('activateToken', (_e, t) => core.activateToken(String(t || '')));
+  ipcMain.handle('setLicenseKey', (_e, t) => core.setLicenseKey(String(t || '')));
+  ipcMain.handle('contact', (_e, k) => core.contact(String(k || '')));
+  ipcMain.handle('copy', (_e, t) => core.copy(String(t || '')));
+}
+
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => {
+    core = new AppCore({
+      dir: app.getPath('userData'), B, CdpAdapter, Bot, version: app.getVersion(), pubKeyText: bundledKey(), emit: send,
+      clipboard: { read: () => clipboard.readText(), write: t => clipboard.writeText(t) },
+      openExternal: url => shell.openExternal(url)       // seulement wa.me / t.me (liste blanche dans core/app-core.js)
     });
-  }
-});
-
-ipcMain.handle('clipboard:read', () => clipboard.readText());
-ipcMain.handle('clipboard:write', (_e, t) => { clipboard.writeText(String(t || '')); return true; });
-
-app.whenReady().then(() => {
-  for (const p of PARTS) {
-    const ses = session.fromPartition(p);
-    ses.setUserAgent(UA);
-    ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));      // camera, micro, notifications, localisation : refuses
-  }
-  createWindow();
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-});
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+    handlers();
+    createWindow();
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  });
+  app.on('window-all-closed', async () => { try { if (core) await core.shutdown(); } catch (e) { /* ignore */ } app.quit(); });
+}

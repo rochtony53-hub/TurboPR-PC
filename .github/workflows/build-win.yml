@@ -1,4 +1,4 @@
-name: Build Windows (PR Bot PC)
+name: Build Windows (TurboPR PC)
 on:
   push:
     branches: [ main ]
@@ -13,10 +13,27 @@ jobs:
           node-version: 20
       - name: Installer les dependances
         run: npm install
-      - name: Construire l'exe portable
-        run: npx electron-builder --win portable --publish never
-      - name: Publier l'exe
+      - name: Construire l'installeur (NSIS) et l'exe portable
+        run: npx electron-builder --win nsis portable --publish never
+      - name: Publier les exe
         uses: actions/upload-artifact@v4
         with:
           name: prbot-pc-win
           path: dist/*.exe
+  tests:
+    # Verification supplementaire (n'empeche pas la construction) : le cerveau, la licence et l'interface dans un vrai Chromium.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Installer les dependances (sans telecharger Electron)
+        run: npm install
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Installer Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Tests
+        run: npm test

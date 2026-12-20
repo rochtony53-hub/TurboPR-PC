@@ -130,15 +130,17 @@
     this.a = adapter;
     this.o = Object.assign({
       follow: true, like: true, speed: 1, maxTasks: 0, prUrl: 'https://pr.social/tasks', prHost: 'pr.social', igHost: 'instagram.com',
-      verifyRetries: 4, igTimeout: 30000, rnd: Math.random, onUpdate: null
+      verifyRetries: 4, igTimeout: 30000, rnd: Math.random, onUpdate: null,
+      gapMin: 0, gapMax: 0, pauseEvery: 0, pauseMin: 60, pauseMax: 120      // rythme (comme l'APK) : attente entre deux tâches, pause de repos toutes les N tâches (0 = aucune)
     }, opts || {});
+    if (typeof this.o.rnd !== 'function') this.o.rnd = Math.random;      // une option « rnd: undefined » ne doit pas masquer la valeur par defaut
     this.running = false; this.paused = false;
     this.stats = { done: 0, cancelled: 0, skipped: 0, errors: 0, passes: 0 };
     this.stage = 'pr'; this.phase = 0; this.status = 'Prêt';
     this.task = null; this.ig = null; this.skip = new Set(); this.clicks = {};
     this.journal = []; this.errRun = 0; this.unknownTicks = 0; this.gotoAt = 0; this.blank = 0;
     this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false; this.lastRow = null; this.modalCloses = 0;
-    this.sigSame = 0; this.lastSig = '';
+    this.sigSame = 0; this.lastSig = ''; this.pacedAt = 0;
   }
   var P = Bot.prototype;
 
@@ -149,7 +151,7 @@
     if (this.journal.length > 400) this.journal.shift();
     this.emit();
   };
-  P.setStatus = function (s) { if (s !== this.status) { this.status = s; this.emit(); } };
+  P.setStatus = function (s) { if (this.final || (this.paused && s !== 'En pause')) return; if (s !== this.status) { this.status = s; this.emit(); } };   // apres un arret, une tache encore en vol ne reecrit plus le statut
   P.setPhase = function (i) { if (i !== this.phase) { this.phase = i; this.emit(); } };
   P.emit = function () {
     if (this.o.onUpdate) {
@@ -165,14 +167,14 @@
     var left = ms;
     while (left > 0 && this.running) { var d = Math.min(left, 250); await this.a.sleep(d); left -= d; }
   };
-  P.stop = function (why) { this.running = false; if (why) { this.setStatus(why); this.log('Arrêt : ' + why); } this.emit(); };
+  P.stop = function (why) { this.running = false; this.paused = false; if (why && !this.final) { this.setStatus(why); this.log('Arrêt : ' + why); } this.final = true; this.emit(); };
   P.pause = function () { this.paused = true; this.setStatus('En pause'); };
   P.resume = function () { this.paused = false; this.setStatus('Reprise…'); };
   P.isPr = function (u) { return String(u).indexOf(this.o.prHost) >= 0; };
   P.isIg = function (u) { return String(u).indexOf(this.o.igHost) >= 0; };
 
   P.run = async function () {
-    this.running = true; this.log('Démarrage du bot PR.SOCIAL');
+    this.running = true; this.final = false; this.log('Démarrage du bot PR.SOCIAL');
     await this.a.show('pr');
     while (this.running) {
       if (this.paused) { await this.a.sleep(300); continue; }
@@ -185,8 +187,24 @@
       }
       if (!this.running) break;
       await this.sleep(this.delay(d || 500));
+      if (this.running && this.stats.done !== this.pacedAt && !(this.o.maxTasks > 0 && this.stats.done >= this.o.maxTasks)) { this.pacedAt = this.stats.done; await this.pace(); }
     }
     this.emit();
+  };
+
+  function between(rnd, a, b) { return a >= b ? a : Math.round(a + rnd() * (b - a)); }
+  /** Rythme humain (réglages de l'APK) : après chaque tâche faite, attente de gapMin..gapMax s ; toutes les pauseEvery tâches, pause de pauseMin..pauseMax s. */
+  P.pace = async function () {
+    var o = this.o, n = this.stats.done, s;
+    if (o.pauseEvery > 0 && n > 0 && n % o.pauseEvery === 0) {
+      s = between(o.rnd, o.pauseMin, o.pauseMax);
+      this.log('Pause de repos : ' + s + ' s (' + n + ' tâches faites)'); this.setStatus('Pause de repos ' + s + ' s');
+      await this.sleep(s * 1000); return;
+    }
+    if (o.gapMax > 0) {
+      s = between(o.rnd, o.gapMin, o.gapMax);
+      this.setStatus('Attente de ' + s + ' s avant la tâche suivante'); await this.sleep(s * 1000);
+    }
   };
 
   P.tick = async function () {

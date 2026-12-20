@@ -229,7 +229,7 @@ load();
         prPort = prServer.address().port;
         resolve({
           S, prPort, igPort, events: S.events,
-          prUrl: `http://127.0.0.1:${prPort}/tasks`, prHost: `127.0.0.1:${prPort}`, igHost: `127.0.0.1:${igPort}`,
+          prUrl: `http://127.0.0.1:${prPort}/tasks`, prHost: `127.0.0.1:${prPort}`, igHost: `127.0.0.1:${igPort}`, igUrl: `http://127.0.0.1:${igPort}/`,
           setLogin(v) { S.igLoggedIn = v; },
           count(type) { return S.events.filter(e => e.type === type).length; },
           close() { prServer.close(); igServer.close(); }

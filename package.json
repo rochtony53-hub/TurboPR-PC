@@ -1,25 +1,76 @@
 {
   "name": "prbot-pc",
-  "version": "0.1.0",
-  "description": "PR Bot PC : version Windows (webview) du robot PR.SOCIAL (abonnements et J'aime Instagram)",
+  "version": "0.2.0",
+  "description": "TurboPR PC : robot PR.SOCIAL (abonnements et J'aime Instagram) qui pilote votre vrai navigateur Chrome / Edge / Brave",
   "main": "main.js",
   "private": true,
-  "author": "PR Bot",
+  "author": "OneSpace",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "node tests/run.js && node tests/electron-adapter-test.js",
-    "dist": "electron-builder --win portable --publish never"
+    "test": "node tests/run.js && node tests/settings-test.js && node tests/license-test.js && node tests/cdp-test.js && node tests/ui-test.js",
+    "dist": "electron-builder --win nsis portable --publish never"
+  },
+  "dependencies": {
+    "playwright-core": "1.63.0"
   },
   "devDependencies": {
     "electron": "33.2.1",
-    "electron-builder": "25.1.8"
+    "electron-builder": "25.1.8",
+    "playwright": "1.63.0"
   },
   "build": {
     "appId": "mg.prbot.pc",
-    "productName": "PR Bot PC",
-    "files": ["main.js", "preload.js", "renderer/**", "core/**", "package.json"],
-    "win": { "target": [{ "target": "portable", "arch": ["x64"] }] },
-    "artifactName": "PRBot-PC-${version}.${ext}"
+    "productName": "TurboPR PC",
+    "copyright": "OneSpace",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "license_pubkey.txt",
+      "renderer/**",
+      "core/**",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "TurboPR PC",
+      "runAfterFinish": true,
+      "language": "1036",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/installerSidebar.bmp",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "TurboPR-PC-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "TurboPR-PC-${version}-portable.${ext}"
+    }
   }
 }
