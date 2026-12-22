@@ -1,25 +1,71 @@
-/* TurboPR PC : interface (transport, séquence, canaux, réglages, licence, statistiques).
- * Le « cerveau » (core/bot.js) tourne ici ; en mode Chrome il pilote le vrai navigateur par IPC -> processus principal -> DevTools. */
+/* TurboPR PC : interface (transport, séquence, canaux, réglages, jeton, statistiques).
+ * Le « cerveau » (core/bot.js) tourne ici et pilote le navigateur par IPC -> processus principal -> DevTools :
+ *   - navigateur INTÉGRÉ (par défaut) : deux vues Chromium posées par le processus principal à la place de la scène (#stageBody) ;
+ *   - ou Chrome / Edge / Brave réel (au choix, dans Réglages › Navigateur : connexion Google, extensions...).
+ * PLUSIEURS NAVIGATEURS (1 par défaut, 4 au maximum) : chacun a son PR.SOCIAL, son Instagram, son profil / ses connexions, son robot (Bot),
+ * ses réglages et ses statistiques. Un seul jeton pour tout le logiciel. */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var api = window.prbot || null;
   var Pf = window.PRPrefs, R = window.PRRules, PH = window.PRBot.PHASES;
+  var IDS = ['1', '2', '3', '4'], MAX = 4;
 
   function safeStorage() { try { var s = window.localStorage; s.setItem('__t', '1'); s.removeItem('__t'); return s; } catch (e) { return new Pf.MemStorage(); } }
-  var storage = safeStorage(), store = new Pf.Store(storage), stats = new Pf.Stats(storage);
+  var storage = safeStorage();
+  var noop = function () { /* ignore */ };
 
-  var bot = null, adapter = null, wv = { pr: null, ig: null }, previewTab = 'pr', chromeSt = null, licInfo = null;
-  var uiLog = [], lastCounts = { c: 0, s: 0 }, lastLogLen = 0, activity = 0, busyShot = false, starting = false, view = 'bot';
-  var P = function () { return store.all(); };
-  var HINT = 'Cliquez sur « Ouvrir Chrome », connectez-vous à PR.SOCIAL (et validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».';
+  // ================================================================ les navigateurs (instances)
+  var insts = {}, G = { count: 1, sel: '1', grid: false };
+  try { var gj = JSON.parse(storage.getItem('prbot-global') || '{}'); if (gj.count >= 1 && gj.count <= MAX) G.count = gj.count | 0; if (IDS.indexOf(gj.sel) >= 0 && gj.sel <= String(G.count)) G.sel = gj.sel; G.grid = !!gj.grid && G.count > 1; } catch (e) { /* neuf */ }
+  function saveG() { try { storage.setItem('prbot-global', JSON.stringify(G)); } catch (e) { /* ignore */ } }
+
+  function Inst(id) {
+    this.id = id;
+    var first = id === '1';
+    var key = first ? undefined : 'prbot-prefs-v2-' + id, fresh = !first && storage.getItem(key) === null;
+    this.store = new Pf.Store(storage, key);
+    this.stats = new Pf.Stats(storage, null, first ? undefined : 'prbot-st-ig' + id + '-');
+    if (fresh && insts['1']) {                                              // un nouveau navigateur démarre avec les réglages du 1er (puis chacun est indépendant)
+      var base = Object.assign({}, insts['1'].store.all()); base.port = Math.min(65530, (parseInt(base.port, 10) || 9223) + (parseInt(id, 10) - 1));
+      this.store.set(base);
+    }
+    this.bot = null; this.adapter = null; this.previewTab = 'pr'; this.chromeSt = null; this.emb = { pr: null, ig: null }; this.opening = false;
+    this.uiLog = []; this.lastCounts = { c: 0, s: 0 }; this.lastLogLen = 0; this.activity = 0; this.busyShot = false; this.starting = false;
+    this.lastShot = 0; this.shotFails = 0; this.last = null;
+  }
+  Inst.prototype.P = function () { return this.store.all(); };
+  Inst.prototype.isEmb = function () { return this.P().mode === 'embedded'; };
+  function ensureInsts() { for (var i = 0; i < G.count; i++) if (!insts[IDS[i]]) insts[IDS[i]] = new Inst(IDS[i]); }
+  ensureInsts();
+  var view = 'bot';
+  function I() { return insts[G.sel]; }
+  function P() { return I().P(); }
+  function list() { return IDS.slice(0, G.count).map(function (id) { return insts[id]; }); }
+  function isSel(inst) { return inst.id === G.sel; }
+  function runningOf(inst) { return !!(inst.bot && inst.bot.running); }
+
+  var KIND = { auto: 'le navigateur', chrome: 'Chrome', edge: 'Edge', brave: 'Brave', custom: 'le navigateur' };
+  function isEmb() { return I().isEmb(); }
+  function bName(inst) { inst = inst || I(); return inst.isEmb() ? 'le navigateur' : (KIND[inst.P().browser] || 'le navigateur'); }
+  function hint(inst) {
+    inst = inst || I();
+    return inst.isEmb()
+      ? 'Connectez-vous à PR.SOCIAL puis à Instagram dans la fenêtre ci-dessous (si Cloudflare demande une vérification, validez-la vous-même), ensuite « Démarrer ».'
+      : 'Cliquez sur « Ouvrir ' + bName(inst) + ' », connectez-vous à PR.SOCIAL (et validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».';
+  }
+  var licInfo = null, view0 = 'bot';
 
   function ts() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); }
-  function logLine(m) { if (bot && bot.running) bot.log(m); else { uiLog.push(ts() + '  ' + m); if (uiLog.length > 200) uiLog.shift(); renderLogs(bot ? bot.journal.slice(-200) : uiLog); } }
+  function logLine(m, inst) {
+    inst = inst || I();
+    if (runningOf(inst)) inst.bot.log(m);
+    else { inst.uiLog.push(ts() + '  ' + m); if (inst.uiLog.length > 200) inst.uiLog.shift(); if (isSel(inst)) renderLogs(inst.bot ? inst.bot.journal.slice(-200) : inst.uiLog); }
+  }
   function say(id, text, cls) { var e = $(id); e.textContent = text || ''; e.className = (e.className.replace(/\b(ok|bad)\b/g, '').trim() + (cls ? ' ' + cls : '')).trim(); }
 
   // ================================================================ navigation
-  var VIEWS = { bot: null, settings: 'vSettings', license: 'vLicense', stats: 'vStats', log: 'vLog' };
+  var VIEWS = { bot: null, settings: 'vSettings', license: 'vLicense', turbo: 'vTurbo', stats: 'vStats', log: 'vLog' };
   function showView(name) {
     view = name;
     Object.keys(VIEWS).forEach(function (k) { if (VIEWS[k]) $(VIEWS[k]).hidden = (k !== name); });
@@ -27,6 +73,7 @@
     if (name === 'stats') renderStats();
     if (name === 'license') refreshLicense();
     if (name === 'log') { var lb = $('logBox'); lb.scrollTop = lb.scrollHeight; }
+    syncLayout();                                                // les vues natives du navigateur intégré se cachent sous les panneaux
   }
   Array.prototype.forEach.call(document.querySelectorAll('#nav button'), function (b) { b.onclick = function () { showView(b.getAttribute('data-view')); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (b) { b.onclick = function () { showView('bot'); }; });
@@ -34,17 +81,18 @@
   $('bLogMore').onclick = function () { showView('log'); };
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && view !== 'bot') showView('bot'); });
 
-  // ================================================================ apparence
+  // ================================================================ apparence (commune à tous les navigateurs : mémorisée avec le 1er)
+  function skinStore() { return insts['1'].store; }
   function applySkin() {
-    var s = P().skin;
+    var s = skinStore().all().skin;
     document.documentElement.setAttribute('data-skin', s);
     $('bSkinT').textContent = s === 'gamer' ? 'Mode pro' : 'Mode gamer';
     Array.prototype.forEach.call(document.querySelectorAll('#sSkin button'), function (b) { b.classList.toggle('on', b.getAttribute('data-skin') === s); });
   }
-  $('bSkin').onclick = function () { store.set({ skin: P().skin === 'gamer' ? 'pro' : 'gamer' }); applySkin(); };
-  Array.prototype.forEach.call(document.querySelectorAll('#sSkin button'), function (b) { b.onclick = function () { store.set({ skin: b.getAttribute('data-skin') }); applySkin(); }; });
+  $('bSkin').onclick = function () { skinStore().set({ skin: skinStore().all().skin === 'gamer' ? 'pro' : 'gamer' }); applySkin(); };
+  Array.prototype.forEach.call(document.querySelectorAll('#sSkin button'), function (b) { b.onclick = function () { skinStore().set({ skin: b.getAttribute('data-skin') }); applySkin(); }; });
 
-  // ================================================================ réglages (mêmes que l'APK)
+  // ================================================================ réglages (mêmes que l'APK ; propres à chaque navigateur)
   var NUM = { sMinGap: 'minGap', sMaxGap: 'maxGap', sPauseEvery: 'pauseEvery', sPauseMin: 'pauseMin', sPauseMax: 'pauseMax', sMaxDay: 'maxPerDay', sPort: 'port' };
   var CHK = { sNetIg: 'netIg', sKindFollow: 'kindFollow', sKindLike: 'kindLike', sCursor: 'cursor', sPreview: 'preview', sNotif: 'notif', sTest: 'testMode', rkFollow: 'kindFollow', rkLike: 'kindLike' };
 
@@ -52,30 +100,37 @@
     var p = P(), id;
     for (id in NUM) $(id).value = p[NUM[id]];
     for (id in CHK) $(id).checked = !!p[CHK[id]];
-    $('sBrowser').value = p.browserPath;
+    $('sBrowser').value = p.browserPath; $('sBrowserKind').value = p.browser;
+    $('setInst').textContent = G.count > 1 ? '· Navigateur ' + G.sel : '';
+    $('rmRow').hidden = !(G.count > 1 && G.sel === String(G.count));
     renderKnob();
     Array.prototype.forEach.call(document.querySelectorAll('#sMode button'), function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === p.mode); });
     applyMode();
   }
-  function onSetting(patch) { store.set(patch); fillSettings(); applyLive(); paintPrep(); paintDay(); }
+  function onSetting(patch) { I().store.set(patch); fillSettings(); applyLive(I()); paintPrep(); paintDay(); }
   Object.keys(NUM).forEach(function (id) { $(id).onchange = function () { var o = {}; o[NUM[id]] = $(id).value; onSetting(o); }; });
   Object.keys(CHK).forEach(function (id) { $(id).onchange = function () { var o = {}; o[CHK[id]] = $(id).checked; onSetting(o); }; });
   $('sBrowser').onchange = function () { onSetting({ browserPath: $('sBrowser').value }); };
+  $('sBrowserKind').onchange = function () { onSetting({ browser: $('sBrowserKind').value }); };
   Array.prototype.forEach.call(document.querySelectorAll('#sMode button'), function (b) {
     b.onclick = function () {
-      if (bot && bot.running) { logLine('Arrêtez le robot avant de changer de navigateur'); return; }
-      onSetting({ mode: b.getAttribute('data-mode') });
+      var m = b.getAttribute('data-mode'), inst = I();
+      if (m === inst.P().mode) return;
+      if (runningOf(inst)) { logLine('Arrêtez le robot avant de changer de navigateur'); return; }
+      inst.chromeSt = null; inst.emb = { pr: null, ig: null };
+      onSetting({ mode: m }); buildGrid();
+      if (api) { if (m === 'embedded') openBrowser(inst, true).catch(noop); else pollChrome(); }
     };
   });
-  $('bReset').onclick = function () { var keep = { skin: P().skin }; store.reset(); store.set(keep); fillSettings(); applyLive(); };
+  $('bReset').onclick = function () { var keep = { skin: P().skin }; I().store.reset(); I().store.set(keep); fillSettings(); applyLive(I()); };
 
   /** Réglages modifiés pendant que le robot tourne : appliqués tout de suite. */
-  function applyLive() {
-    if (!bot || !bot.running) return;
-    var o = Pf.botOptions(P(), 0); delete o.dayDone;
-    Object.keys(o).forEach(function (k) { bot.o[k] = o[k]; });
-    bot.o.testMode = P().testMode;
-    if (adapter) adapter.cursor = P().cursor;
+  function applyLive(inst) {
+    if (!runningOf(inst)) return;
+    var p = inst.P(), o = Pf.botOptions(p, 0); delete o.dayDone;
+    Object.keys(o).forEach(function (k) { inst.bot.o[k] = o[k]; });
+    inst.bot.o.testMode = p.testMode;
+    if (inst.adapter) inst.adapter.cursor = p.cursor;
   }
 
   // ---- bouton rotatif de vitesse
@@ -102,7 +157,11 @@
 
   // ================================================================ séquence, compteurs, console
   var seq = $('seq');
-  PH.forEach(function (p, i) { var d = document.createElement('div'); d.className = 'step'; d.setAttribute('data-n', i + 1); d.textContent = p === 'VÉRIFICATION' ? 'VÉRIF.' : p; d.title = p; d.id = 'st' + i; seq.appendChild(d); });
+  PH.forEach(function (p, i) {
+    var d = document.createElement('div'), n = document.createElement('i'), t = document.createElement('span');
+    d.className = 'step'; d.setAttribute('data-n', i + 1); n.textContent = i + 1; t.textContent = p === 'VÉRIFICATION' ? 'VÉRIF.' : p;
+    d.appendChild(n); d.appendChild(t); d.title = p; d.id = 'st' + i; seq.appendChild(d);
+  });
   var vuL = $('vuL'), vuR = $('vuR');
   for (var q = 0; q < 16; q++) { vuL.appendChild(document.createElement('i')); vuR.appendChild(document.createElement('i')); }
 
@@ -113,129 +172,280 @@
       b.textContent = a[1]; if (atEnd) b.scrollTop = b.scrollHeight;
     });
   }
+  var IDLE = new window.PRBot.Bot({ now: Date.now, sleep: function () { return Promise.resolve(); } }, {}).state();
   function paintDay() {
-    var p = P(), n = stats.doneToday();
+    var inst = I(), p = inst.P(), n = inst.stats.doneToday();
     $('lcdDay').textContent = p.maxPerDay > 0 ? n + ' / ' + p.maxPerDay : String(n);
-    var goal = p.maxPerDay > 0 ? p.maxPerDay : 50, t7 = stats.total7()[0];
+    var goal = p.maxPerDay > 0 ? p.maxPerDay : 50, t7 = inst.stats.total7()[0];
     $('gGoal').textContent = 'objectif du jour : ' + n + ' / ' + goal;
     $('gLevel').textContent = 1 + Math.floor(t7 / 25); $('gXp').style.width = Math.round((t7 % 25) / 25 * 100) + '%';
   }
-  function paint(st) {
+  /** Mise à jour d'un robot (n'importe quel navigateur) : statistiques de CE navigateur ; l'écran seulement si c'est le navigateur affiché. */
+  function onBotUpdate(inst, st) {
+    inst.last = st;
+    if (st.stats.cancelled > inst.lastCounts.c) inst.stats.add(Pf.ST.CANCEL, st.stats.cancelled - inst.lastCounts.c);
+    if (st.stats.skipped > inst.lastCounts.s) inst.stats.add(Pf.ST.SKIP, st.stats.skipped - inst.lastCounts.s);
+    inst.lastCounts = { c: st.stats.cancelled, s: st.stats.skipped };
+    if (st.journal.length !== inst.lastLogLen) { inst.activity = Math.min(1, inst.activity + 0.6); inst.lastLogLen = st.journal.length; }
+    if (isSel(inst)) paintDom(st);
+    paintChips(); paintCells();
+  }
+  function paintDom(st) {
+    var inst = I();
     PH.forEach(function (_p, i) { $('st' + i).className = 'step' + (st.running && i === st.phase ? ' on' : (st.running && i < st.phase ? ' done' : '')); });
     $('ph').style.width = st.running ? Math.round((st.phase + 1) / PH.length * 100) + '%' : '0%';
     $('lcdStatus').textContent = st.status; $('lcdStatus').title = st.status;
     $('lcdSession').textContent = st.sessionDone; $('gCombo').textContent = st.sessionDone;
     $('lcdGap').textContent = st.gapLeft > 0 ? Math.ceil(st.gapLeft / 1000) + ' s' : '—';
-    $('bStart').disabled = st.running || starting; $('bPause').disabled = !st.running; $('bStop').disabled = !st.running;
+    $('bStart').disabled = st.running || inst.starting; $('bPause').disabled = !st.running; $('bStop').disabled = !st.running;
     $('bPauseT').textContent = st.paused ? 'Reprendre' : 'Pause';
     var t = st.task;
     $('tkKind').textContent = t ? (t.kind === 1 ? 'ABONNEMENT' : t.kind === 2 ? "J'AIME" : t.kind === 3 ? 'COMMENTAIRE' : 'TÂCHE') : '—'; $('tkKind').setAttribute('data-k', t ? t.kind : 0);
     $('tkText').textContent = t ? (t.handle ? '@' + String(t.handle).replace(/^@/, '') : 'en cours…') + (t.net ? ' · ' + t.net : '') : (st.running ? 'Recherche d’une tâche…' : 'Aucune tâche en cours');
     var cf = $('cfBanner'); cf.hidden = !st.cf;
-    if (st.cf) $('cfText').textContent = st.cf === 'blocked' ? 'Accès refusé par Cloudflare : changez de réseau ou attendez, puis rechargez la page dans Chrome.' : 'Vérification de sécurité en cours : validez-la dans la fenêtre Chrome, le robot attend.';
-    // statistiques par jour (annulées / ignorées : différence depuis la dernière mise à jour)
-    if (st.stats.cancelled > lastCounts.c) stats.add(Pf.ST.CANCEL, st.stats.cancelled - lastCounts.c);
-    if (st.stats.skipped > lastCounts.s) stats.add(Pf.ST.SKIP, st.stats.skipped - lastCounts.s);
-    lastCounts = { c: st.stats.cancelled, s: st.stats.skipped };
-    if (st.journal.length !== lastLogLen) { activity = Math.min(1, activity + 0.6); lastLogLen = st.journal.length; }
+    if (st.cf) $('cfText').textContent = st.cf === 'blocked'
+      ? (inst.isEmb() ? 'Accès refusé par Cloudflare : changez de réseau ou attendez, puis rechargez la page. Si cela persiste, choisissez Chrome, Edge ou Brave dans Réglages › Navigateur.' : 'Accès refusé par Cloudflare : changez de réseau ou attendez, puis rechargez la page dans le navigateur.')
+      : 'Vérification de sécurité en cours : validez-la vous-même dans la page du navigateur, le robot attend.';
     renderLogs(st.journal); paintDay();
   }
-  function onTaskDone(t) { stats.done(t && t.kind); paintDay(); }
+  function onTaskDone(inst, t) { inst.stats.done(t && t.kind); if (isSel(inst)) paintDay(); }
 
   // ---- afficheur d'activité (décoratif : il monte à chaque ligne du journal)
   setInterval(function () {
     if (view !== 'bot') return;
-    var run = !!(bot && bot.running);
-    activity = Math.max(0, activity * 0.9 - 0.01);
+    var inst = I(), run = runningOf(inst);
+    inst.activity = Math.max(0, inst.activity * 0.9 - 0.01);
     var base = run ? 0.12 : 0;
     [vuL, vuR].forEach(function (m) {
-      var lv = Math.round(Math.min(1, base + activity * (0.75 + Math.random() * 0.5)) * 16);
+      var lv = Math.round(Math.min(1, base + inst.activity * (0.75 + Math.random() * 0.5)) * 16);
       Array.prototype.forEach.call(m.children, function (c, i) { c.className = i < lv ? 'on' + (i > 12 ? ' h' : i > 8 ? ' m' : '') : ''; });
     });
   }, 110);
 
-  // ================================================================ lancer / pause / arrêter
-  async function start() {
-    if (starting || (bot && bot.running)) return;
-    var p = P();
-    if (!p.netIg || (!p.kindFollow && !p.kindLike)) { $('lcdStatus').textContent = 'Cochez au moins « Abonnement » ou « J\'aime »'; return; }
-    starting = true; $('bStart').disabled = true;
+  // ================================================================ lancer / pause / arrêter (un robot par navigateur)
+  function ioFor(id) {            // contrat « io » de core/chrome-adapter.js, lié à CE navigateur
+    var c = api.chrome.io;
+    return { send: function (t, m, p, x) { return c.send(id, t, m, p, x); }, probe: function (t) { return c.probe(id, t); }, activate: function (t) { return c.activate(id, t); },
+      takeNewWindows: function () { return c.takeNewWindows(id); }, setCapture: function (o) { return c.setCapture(id, o); }, tabUrl: function (t) { return c.tabUrl(id, t); }, readClipboard: function () { return c.readClipboard(); } };
+  }
+  async function start(inst) {
+    inst = inst || I();
+    if (inst.starting || runningOf(inst)) return;
+    var p = inst.P();
+    if (!p.netIg || (!p.kindFollow && !p.kindLike)) { if (isSel(inst)) $('lcdStatus').textContent = 'Cochez au moins « Abonnement » ou « J\'aime »'; return; }
+    inst.starting = true; if (isSel(inst)) $('bStart').disabled = true;
     try {
       var li = await refreshLicense();
-      if (!li || !li.active) { showView('license'); say('tokenMsg', li ? li.text : 'Licence indisponible', 'bad'); return; }
-      if (p.mode === 'integrated') {
-        ensureWebviews();
-        adapter = new window.ElectronAdapter(wv, { show: showStage }, api, { cursor: p.cursor });
-      } else {
-        if (!api) { $('lcdStatus').textContent = 'Fonction disponible seulement dans l’application'; return; }
-        if (!chromeSt || !chromeSt.connected) { await openChrome(true); }
-        adapter = new window.ChromeAdapter(api.chrome.io, { cursor: p.cursor, ui: { show: showStage } });
-      }
-      var o = Pf.botOptions(p, stats.doneToday());
-      bot = new window.PRBot.Bot(adapter, Object.assign(o, { testMode: p.testMode, onUpdate: paint, onTaskDone: onTaskDone }, window.__prbotTestOpts || {}));   // __prbotTestOpts : reserve aux tests (faux sites)
-      lastCounts = { c: 0, s: 0 }; lastLogLen = 0;
-      showView('bot');
-      var run = bot.run(); starting = false;
-      await run; ended();
+      if (!li || !li.active) { showView('license'); say('tokenMsg', li ? li.text : 'Jeton indisponible', 'bad'); return; }
+      if (!api) { if (isSel(inst)) $('lcdStatus').textContent = 'Fonction disponible seulement dans l’application'; return; }
+      if (!inst.chromeSt || !inst.chromeSt.connected) { await openBrowser(inst, true); }
+      inst.adapter = new window.ChromeAdapter(ioFor(inst.id), { cursor: p.cursor, ui: { show: function (tab) { showStage(inst, tab); } } });
+      var o = Pf.botOptions(p, inst.stats.doneToday());
+      inst.bot = new window.PRBot.Bot(inst.adapter, Object.assign(o, { testMode: p.testMode, onUpdate: function (st) { onBotUpdate(inst, st); }, onTaskDone: function (t) { onTaskDone(inst, t); } }, testOpts(inst)));   // testOpts : reserve aux tests (faux sites)
+      inst.lastCounts = { c: 0, s: 0 }; inst.lastLogLen = 0;
+      if (isSel(inst)) showView('bot');
+      var run = inst.bot.run(); inst.starting = false;
+      await run; ended(inst);
     } catch (e) {
-      $('lcdStatus').textContent = e && e.message ? e.message : String(e);
-      logLine('Erreur : ' + (e && e.message ? e.message : e));
-    } finally { starting = false; if (bot) paint(bot.state()); else $('bStart').disabled = false; }
+      var msg = e && e.message ? e.message : String(e);
+      if (isSel(inst)) $('lcdStatus').textContent = msg;
+      logLine('Erreur : ' + msg, inst);
+    } finally { inst.starting = false; if (inst.bot) onBotUpdate(inst, inst.bot.state()); else if (isSel(inst)) $('bStart').disabled = false; }
   }
-  function ended() {
-    if (!bot) return;
-    paint(bot.state());
-    if (P().notif && api && api.app) api.app.notify('TurboPR PC', bot.status).catch(function () { /* ignore */ });
+  function ended(inst) {
+    if (!inst.bot) return;
+    onBotUpdate(inst, inst.bot.state());
+    if (inst.P().notif && api && api.app) api.app.notify('TurboPR PC' + (G.count > 1 ? ' · Navigateur ' + inst.id : ''), inst.bot.status).catch(noop);
   }
-  $('bStart').onclick = start;
-  $('bPause').onclick = function () { if (!bot) return; if (bot.paused) bot.resume(); else bot.pause(); paint(bot.state()); };
-  $('bStop').onclick = function () { if (bot) { bot.stop('Arrêté par l’utilisateur'); paint(bot.state()); } };
+  function pauseToggle(inst) { if (!inst.bot) return; if (inst.bot.paused) inst.bot.resume(); else inst.bot.pause(); onBotUpdate(inst, inst.bot.state()); }
+  function stopInst(inst, why) { if (inst.bot && inst.bot.running) { inst.bot.stop(why || 'Arrêté par l’utilisateur'); onBotUpdate(inst, inst.bot.state()); } }
+  $('bStart').onclick = function () { start(I()); };
+  $('bPause').onclick = function () { pauseToggle(I()); };
+  $('bStop').onclick = function () { stopInst(I()); };
+  $('bAllStart').onclick = function () { list().forEach(function (i) { start(i); }); };
+  $('bAllStop').onclick = function () { list().forEach(function (i) { stopInst(i); }); };
 
-  // ================================================================ navigateur : Chrome réel (par défaut) ou fenêtres intégrées
-  function cfg() { var p = P(); return { port: p.port, browserPath: p.browserPath }; }
-  function applyMode() {
-    var integ = P().mode === 'integrated';
-    $('chromeRow').hidden = integ;
-    $('pvChrome').hidden = integ;
-    $('pvNote').textContent = integ ? 'Fenêtres intégrées' : 'Aperçu en direct';
-    if (integ) ensureWebviews();
-    ['pr', 'ig'].forEach(function (k) { if (wv[k]) wv[k].style.display = integ ? '' : 'none'; });
-    if (integ) { $('pvEmpty').hidden = true; $('pvImg').hidden = true; } else { updatePreviewBox(); }
-    say('chromeMsg', integ ? 'Fenêtre intégrée : Cloudflare peut bloquer la connexion à PR.SOCIAL. Utilisez plutôt le mode Chrome.' : HINT);
-  }
-  function ensureWebviews() {
-    if (wv.pr) return;
-    var sb = $('stageBody');
-    [['pr', 'https://pr.social/tasks', 'persist:prsocial'], ['ig', 'https://www.instagram.com/', 'persist:instagram']].forEach(function (a) {
-      var e = document.createElement('webview');
-      e.setAttribute('src', a[1]); e.setAttribute('partition', a[2]); e.setAttribute('allowpopups', '');
-      e.className = a[0] === previewTab ? '' : 'hide'; sb.appendChild(e); wv[a[0]] = e;
+  // ================================================================ barre des navigateurs, vue « Tous »
+  function chipLabel(inst) { return 'Navigateur ' + inst.id; }
+  function paintChips() {
+    var box = $('instChips');
+    list().forEach(function (inst) {
+      var b = box.querySelector('[data-id="' + inst.id + '"]'); if (!b) return;
+      var run = runningOf(inst), st = inst.last;
+      b.classList.toggle('on', isSel(inst)); b.setAttribute('aria-selected', isSel(inst) ? 'true' : 'false');
+      b.querySelector('.led').setAttribute('data-s', run ? (st && st.paused ? 'warn' : 'ok') : (inst.chromeSt && inst.chromeSt.connected ? 'off' : 'off'));
+      b.querySelector('em').textContent = run ? String(st ? st.sessionDone : 0) : '';
+      b.title = chipLabel(inst) + (run ? ' : robot en marche' : '');
     });
-    $('pvEmpty').hidden = true; $('pvImg').hidden = true;
   }
-  function showStage(tab) {
-    previewTab = tab;
-    $('tPr').classList.toggle('on', tab === 'pr'); $('tIg').classList.toggle('on', tab === 'ig');
-    if (wv.pr) { wv.pr.className = tab === 'pr' ? '' : 'hide'; wv.ig.className = tab === 'ig' ? '' : 'hide'; }
-    shot(true);
+  function renderInst() {
+    var box = $('instChips'); box.innerHTML = '';
+    list().forEach(function (inst) {
+      var b = document.createElement('button'); b.className = 'chip ichip'; b.setAttribute('role', 'tab'); b.setAttribute('data-id', inst.id);
+      var led = document.createElement('i'); led.className = 'led'; var t = document.createElement('span'); t.textContent = chipLabel(inst); var n = document.createElement('em');
+      b.appendChild(led); b.appendChild(t); b.appendChild(n);
+      b.onclick = function () { select(inst.id); };
+      box.appendChild(b);
+    });
+    $('bAddInst').hidden = G.count >= MAX;
+    $('viewSeg').hidden = G.count < 2; $('bAllStart').hidden = G.count < 2; $('bAllStop').hidden = G.count < 2;
+    Array.prototype.forEach.call($('viewSeg').children, function (b) { b.classList.toggle('on', (b.getAttribute('data-v') === 'grid') === !!G.grid); });
+    document.querySelector('.stage').classList.toggle('multi', !!G.grid);
+    $('gridBox').hidden = !G.grid; $('pvImg').hidden = true;
+    buildGrid(); paintChips(); paintCells();
   }
-  $('tPr').onclick = function () { showStage('pr'); if (P().mode === 'chrome' && chromeSt && chromeSt.connected) api.chrome.io.activate('pr').catch(function () { /* ignore */ }); };
-  $('tIg').onclick = function () { showStage('ig'); if (P().mode === 'chrome' && chromeSt && chromeSt.connected) api.chrome.io.activate('ig').catch(function () { /* ignore */ }); };
+  function buildGrid() {
+    var box = $('gridBox'); box.innerHTML = '';
+    box.setAttribute('data-n', G.count);
+    if (!G.grid) { updatePreviewBox(); return; }
+    $('pvEmpty').hidden = true;
+    list().forEach(function (inst) {
+      var c = document.createElement('div'); c.className = 'gcell'; c.setAttribute('data-id', inst.id);
+      c.innerHTML = '<div class="gh"><i class="led"></i><b></b><span class="gs"></span><span class="sp"></span>' +
+        '<button class="tab gt" data-t="pr">PR</button><button class="tab gt" data-t="ig">IG</button><button class="tab ic gplay" title="Démarrer ce robot" aria-label="Démarrer ce robot"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></button><button class="tab ic gstop" title="Arrêter ce robot" aria-label="Arrêter ce robot"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" fill="currentColor" stroke="none"/></svg></button></div><div class="gv"></div>';
+      c.querySelector('b').textContent = chipLabel(inst);
+      c.querySelector('b').onclick = function () { select(inst.id); };
+      Array.prototype.forEach.call(c.querySelectorAll('.gt'), function (b) { b.onclick = function () { select(inst.id); pick(inst, b.getAttribute('data-t')); }; });
+      c.querySelector('.gplay').onclick = function () { start(inst); };
+      c.querySelector('.gstop').onclick = function () { stopInst(inst); };
+      box.appendChild(c);
+    });
+    paintCells(); syncLayout();
+  }
+  function paintCells() {
+    if (!G.grid) return;
+    list().forEach(function (inst) {
+      var c = $('gridBox').querySelector('.gcell[data-id="' + inst.id + '"]'); if (!c) return;
+      var st = inst.last, run = runningOf(inst);
+      c.classList.toggle('sel', isSel(inst));
+      c.querySelector('.led').setAttribute('data-s', run ? (st && st.paused ? 'warn' : 'ok') : 'off');
+      c.querySelector('.gs').textContent = st ? String(st.status || '').slice(0, 46) : '';
+      c.querySelector('.gplay').disabled = run || inst.starting; c.querySelector('.gstop').disabled = !run;
+      Array.prototype.forEach.call(c.querySelectorAll('.gt'), function (b) { b.classList.toggle('on', b.getAttribute('data-t') === inst.previewTab); });
+      var gv = c.querySelector('.gv');
+      gv.setAttribute('data-emb', inst.isEmb() ? '1' : '0');
+      gv.textContent = inst.isEmb() ? (inst.chromeSt && inst.chromeSt.connected ? '' : 'Ouverture du navigateur…') : (bName(inst) === 'le navigateur' ? 'Navigateur réel' : bName(inst) + ' réel') + ' : fenêtre séparée (ce robot travaille dedans)';
+    });
+  }
+  /** Affiche un autre navigateur : tout l'écran (réglages, préparation, séquence, console, scène) suit. */
+  function select(id) {
+    if (IDS.indexOf(id) < 0 || id > String(G.count)) return;
+    G.sel = id; saveG();
+    var inst = I();
+    fillSettings(); paintPrep(); paintDay(); showStageTabs(inst);
+    paintDom(inst.last || IDLE);
+    renderLogs(inst.bot ? inst.bot.journal.slice(-200) : inst.uiLog);
+    paintChips(); paintCells(); paintNav(); updatePreviewBox(); syncLayout();
+    if (api && inst.chromeSt && inst.chromeSt.connected) api.chrome.io.activate(inst.id, inst.previewTab).catch(noop);
+    if (!inst.last) $('lcdSession').textContent = '0';
+    $('lcdSession').textContent = inst.last ? inst.last.sessionDone : 0;
+  }
+  async function addInst() {
+    if (G.count >= MAX) return;
+    G.count++; ensureInsts(); G.sel = String(G.count); saveG();
+    renderInst(); select(G.sel);
+    if (api && I().isEmb()) openBrowser(I(), true).catch(noop);
+  }
+  async function removeInst() {
+    var id = String(G.count), inst = insts[id];
+    if (G.count < 2 || G.sel !== id || !inst) return;
+    if (runningOf(inst)) { say('chromeMsg', 'Arrêtez d’abord le robot de ce navigateur', 'bad'); return; }
+    if (api) { try { await api.chrome.remove(id); } catch (e) { /* ignore */ } if (api.embed) api.embed.layout(id, null, false).catch(noop); }
+    delete insts[id]; delete lastLay[id];
+    G.count--; G.sel = String(G.count); if (G.count < 2) G.grid = false; saveG();
+    renderInst(); select(G.sel);
+  }
+  $('bAddInst').onclick = function () { addInst(); };
+  $('bRemoveInst').onclick = function () { removeInst(); };
+  Array.prototype.forEach.call($('viewSeg').children, function (b) { b.onclick = function () { G.grid = b.getAttribute('data-v') === 'grid' && G.count > 1; saveG(); renderInst(); syncLayout(); }; });
 
-  // ---- aperçu agrandi / plein écran (comme un panneau de station audio)
+  // ================================================================ navigateur : intégré (par défaut) ou Chrome / Edge / Brave réel
+  function cfg(inst) { inst = inst || I(); var p = inst.P(); return { id: inst.id, port: p.port, browserPath: p.browserPath, mode: p.mode, browser: p.browser }; }
+
+  function applyMode() {
+    var e = isEmb(), p = P();
+    $('sChromeOpts').hidden = e;
+    $('sBrowserRow').hidden = p.browser !== 'custom';
+    $('swPreview').hidden = e;
+    $('bQuitChrome').textContent = 'Fermer ' + bName();
+    $('sModeHint').textContent = e
+      ? 'Le robot travaille dans une fenêtre intégrée à TurboPR (aucun autre navigateur à ouvrir). Connectez-vous vous-même à PR.SOCIAL et à Instagram : si Cloudflare affiche une vérification, validez-la à la main. Si le site la refuse, ou pour vous connecter avec Google / utiliser des extensions, passez sur Chrome, Edge ou Brave.'
+      : 'Le robot pilote le vrai navigateur que vous choisissez ci-dessous, dans un profil à part pour ce navigateur de TurboPR (vos connexions, vos comptes Google et vos extensions y sont conservés).';
+    $('embedBar').hidden = !e || G.grid;
+    $('pvEmptyT').textContent = e ? 'Le navigateur intégré s’ouvre ici…' : 'L’aperçu du navigateur apparaît ici dès que le robot est connecté.';
+    $('pvNote').textContent = G.grid ? 'Tous les navigateurs' : (e ? 'Navigateur intégré' : (p.preview ? 'Aperçu en direct' : 'Aperçu désactivé (Réglages)'));
+    say('chromeMsg', hint());
+    if (G.grid) { $('pvImg').hidden = true; $('pvEmpty').hidden = true; }
+    else if (e) { $('pvImg').hidden = true; $('pvEmpty').hidden = !!(I().chromeSt && I().chromeSt.connected); } else { updatePreviewBox(); }
+    paintNav(); syncLayout();
+  }
+
+  // ---- navigateur intégré : la scène est un emplacement ; le processus principal y pose la vraie vue (Chromium) aux mêmes pixels
+  var lastLay = {}, layQueued = false;
+  function rectOf(el) { var r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; }
+  function syncLayout() {
+    if (!api || !api.embed || layQueued) return;
+    layQueued = true;
+    var run = function () {
+      layQueued = false;
+      var grid = !!G.grid && G.count > 1, sbr = rectOf($('stageBody'));
+      list().forEach(function (inst) {
+        var integ = inst.isEmb(), rect = sbr, show;
+        if (grid) { var gv = document.querySelector('.gcell[data-id="' + inst.id + '"] .gv'); if (gv) rect = rectOf(gv); show = integ && view === 'bot'; }
+        else show = integ && view === 'bot' && isSel(inst);
+        var key = integ + '|' + show + '|' + rect.x + '|' + rect.y + '|' + rect.width + '|' + rect.height;
+        if (key === lastLay[inst.id]) return;
+        lastLay[inst.id] = key;
+        api.embed.layout(inst.id, rect, show).catch(noop);
+      });
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(run); else setTimeout(run, 16);
+  }
+  window.addEventListener('resize', syncLayout);
+  if (window.ResizeObserver) new window.ResizeObserver(syncLayout).observe($('stageBody'));
+  function shortUrl(u) { return String(u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').slice(0, 70); }
+  function paintNav() {
+    var inst = I();
+    if (!inst.isEmb()) return;
+    var e = inst.emb[inst.previewTab];
+    $('nvUrl').textContent = e && e.url ? shortUrl(e.url) || '—' : '—'; $('nvUrl').title = e && e.url ? e.url : '';
+    $('nvBack').disabled = !(e && e.canBack); $('nvFwd').disabled = !(e && e.canForward);
+    $('nvReload').disabled = !(inst.chromeSt && inst.chromeSt.connected);
+  }
+  function nav(action) { var inst = I(); if (api && api.embed) api.embed.nav(inst.id, inst.previewTab, action).catch(function (e) { say('chromeMsg', e.message, 'bad'); }); }
+  $('nvBack').onclick = function () { nav('back'); };
+  $('nvFwd').onclick = function () { nav('forward'); };
+  $('nvReload').onclick = function () { nav('reload'); };
+  if (api && api.embed) api.embed.onState(function (id, s) { var inst = insts[id]; if (!inst || !s || (s.tab !== 'pr' && s.tab !== 'ig')) return; inst.emb[s.tab] = s; if (isSel(inst) && s.tab === inst.previewTab) paintNav(); });
+
+  function showStageTabs(inst) { $('tPr').classList.toggle('on', inst.previewTab === 'pr'); $('tIg').classList.toggle('on', inst.previewTab === 'ig'); }
+  function showStage(inst, tab) {                       // appelé par le robot (ui.show) quand il change d'onglet
+    inst.previewTab = tab;
+    if (isSel(inst)) { showStageTabs(inst); paintNav(); shot(true); }
+    paintCells();
+  }
+  function pick(inst, tab) {
+    showStage(inst, tab);
+    if (api && inst.chromeSt && inst.chromeSt.connected) api.chrome.io.activate(inst.id, tab).catch(noop);
+  }
+  $('tPr').onclick = function () { pick(I(), 'pr'); };
+  $('tIg').onclick = function () { pick(I(), 'ig'); };
+
+  // ---- scène agrandie / plein écran (comme un panneau de station audio)
   var maxed = false, full = false;
   function setMaxed(on) {
     maxed = !!on; $('app').classList.toggle('maxed', maxed);
     $('bMaxT').textContent = maxed ? 'Réduire' : 'Agrandir';
     if (maxed && view !== 'bot') showView('bot');
     if (!maxed && full) setFull(false);
-    shot(true);
+    shot(true); syncLayout();
   }
   function setFull(on) {
     full = !!on; $('bFullT').textContent = full ? 'Quitter' : 'Plein écran';
-    if (api && api.app && api.app.fullscreen) api.app.fullscreen(full).catch(function () { /* ignore */ });
+    if (api && api.app && api.app.fullscreen) api.app.fullscreen(full).catch(noop);
     else { try { if (full) document.documentElement.requestFullscreen(); else if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* ignore */ } }
     if (full && !maxed) setMaxed(true);
+    syncLayout();
   }
   $('bMax').onclick = function () { setMaxed(!maxed); };
   $('bFull').onclick = function () { setFull(!full); };
@@ -245,95 +455,118 @@
     else if (e.key === 'Escape' && maxed) { e.stopImmediatePropagation(); setMaxed(false); }
   }, true);
 
+  // ---- aperçu par captures : seulement avec Chrome / Edge / Brave (le navigateur intégré est affiché directement)
   function updatePreviewBox() {
-    var ok = P().mode === 'chrome' && chromeSt && chromeSt.connected && P().preview;
+    var inst = I();
+    if (G.grid) { $('pvImg').hidden = true; $('pvEmpty').hidden = true; $('pvNote').textContent = 'Tous les navigateurs'; return; }
+    if (inst.isEmb()) { $('pvNote').textContent = 'Navigateur intégré'; return; }
+    var ok = inst.chromeSt && inst.chromeSt.connected && inst.P().preview;
     $('pvEmpty').hidden = !!ok && !$('pvImg').hidden; if (!ok) $('pvImg').hidden = true;
-    $('pvNote').textContent = P().preview ? 'Aperçu en direct' : 'Aperçu désactivé (Réglages)';
+    $('pvNote').textContent = inst.P().preview ? 'Aperçu en direct' : 'Aperçu désactivé (Réglages)';
   }
-  var lastShot = 0, shotFails = 0;
   function shot(force) {
-    if (!api || busyShot || P().mode !== 'chrome' || !P().preview || !chromeSt || !chromeSt.connected || view !== 'bot' || document.hidden) return;
+    var inst = I();
+    if (!api || inst.busyShot || G.grid || inst.isEmb() || !inst.P().preview || !inst.chromeSt || !inst.chromeSt.connected || view !== 'bot' || document.hidden) return;
     var nowMs = Date.now();
-    if (!force && nowMs - lastShot < (maxed ? 900 : 1500) - 100) return;
-    busyShot = true; lastShot = nowMs;
-    api.chrome.screenshot(previewTab, maxed ? 75 : 40).then(function (d) {
+    if (!force && nowMs - inst.lastShot < (maxed ? 900 : 1500) - 100) return;
+    inst.busyShot = true; inst.lastShot = nowMs;
+    api.chrome.screenshot(inst.id, inst.previewTab, maxed ? 75 : 40).then(function (d) {
+      if (!isSel(inst)) return;
       var im = $('pvImg'); im.src = d; im.hidden = false; $('pvEmpty').hidden = true;
-      if (shotFails >= 3) $('pvNote').textContent = 'Aperçu en direct'; shotFails = 0;
-    }).catch(function () {                                     // Chrome ne dessine pas un onglet caché ou une fenêtre réduite : on réessaie au prochain tour
-      if (++shotFails === 3) $('pvNote').textContent = 'Aperçu en pause : Chrome est réduit ou cet onglet est caché';
-    }).then(function () { busyShot = false; });
+      if (inst.shotFails >= 3) $('pvNote').textContent = 'Aperçu en direct'; inst.shotFails = 0;
+    }).catch(function () {                                     // le navigateur ne dessine pas un onglet caché ou une fenêtre réduite : on réessaie au prochain tour
+      if (++inst.shotFails === 3 && isSel(inst)) $('pvNote').textContent = 'Aperçu en pause : le navigateur est réduit ou cet onglet est caché';
+    }).then(function () { inst.busyShot = false; });
   }
   setInterval(shot, 500);
 
-  function tabState(t, k) {
+  function testOpts(inst) { var T = window.__prbotTestOpts || {}; return Object.assign({}, T, T.byId && T.byId[inst.id] ? T.byId[inst.id] : {}, { byId: undefined }); }
+  function tabState(t, k, inst) {
     if (!t) return ['bad', 'Onglet fermé'];
     var cf = R && R.cloudflareKind ? R.cloudflareKind(t.title || '', t.url || '', '') : '';
-    if (cf) return ['warn', 'Vérification Cloudflare : validez-la dans Chrome'];
-    if (/\/(login|signin|connexion|accounts\/login)/i.test(t.url || '')) return ['warn', 'Connexion à faire dans Chrome'];
-    var T = window.__prbotTestOpts || {};
+    if (cf) return ['warn', 'Vérification Cloudflare : validez-la dans la page'];
+    if (/\/(login|signin|connexion|accounts\/login)/i.test(t.url || '')) return ['warn', 'Connexion à faire dans la page'];
+    var T = testOpts(inst);
     if ((t.url || '').indexOf(k === 'pr' ? (T.prHost || 'pr.social') : (T.igHost || 'instagram.com')) < 0) return ['warn', 'Page : ' + (t.url || 'vide').slice(0, 40)];
     return ['ok', 'Page ouverte'];
   }
   function setPrep(id, s, text) { var li = $(id); li.firstElementChild.setAttribute('data-s', s); li.lastElementChild.textContent = text || ''; }
   function paintPrep() {
-    var p = P(), integ = p.mode === 'integrated';
-    setPrep('pvLic', licInfo ? (licInfo.active ? 'ok' : 'bad') : 'warn', licInfo ? (licInfo.active ? 'active' : 'requise') : '…');
-    if (integ) { setPrep('pvPr', 'warn', 'fenêtre intégrée'); setPrep('pvIg', 'warn', 'fenêtre intégrée'); return; }
-    if (chromeSt && chromeSt.connected) {
-      setPrep('pvChrome', 'ok', 'connecté · port ' + chromeSt.port);
-      var a = tabState(chromeSt.pr, 'pr'), b = tabState(chromeSt.ig, 'ig'); setPrep('pvPr', a[0], a[1]); setPrep('pvIg', b[0], b[1]);
+    var inst = I(), p = inst.P(), e = inst.isEmb(), cs = inst.chromeSt, ok = !!(cs && cs.connected);
+    setPrep('pvLic', licInfo ? (licInfo.active ? 'ok' : 'bad') : 'warn', licInfo ? (licInfo.active ? 'actif' : 'requis') : '…');
+    $('pvChromeT').textContent = e ? 'Navigateur intégré' : (p.browser === 'chrome' ? 'Chrome' : p.browser === 'edge' ? 'Edge' : p.browser === 'brave' ? 'Brave' : 'Navigateur');
+    if (ok) {
+      setPrep('pvChrome', 'ok', e ? 'prêt' : 'connecté · port ' + cs.port);
+      var a = tabState(cs.pr, 'pr', inst), b = tabState(cs.ig, 'ig', inst); setPrep('pvPr', a[0], a[1]); setPrep('pvIg', b[0], b[1]);
     } else {
-      setPrep('pvChrome', chromeSt && chromeSt.alive ? 'warn' : 'bad', chromeSt && chromeSt.alive ? 'ouvert, non connecté' : 'fermé');
+      if (e) setPrep('pvChrome', inst.opening ? 'warn' : 'bad', inst.opening ? 'ouverture…' : 'fermé');
+      else setPrep('pvChrome', cs && cs.alive ? 'warn' : 'bad', cs && cs.alive ? 'ouvert, non connecté' : 'fermé');
       setPrep('pvPr', 'off', '—'); setPrep('pvIg', 'off', '—');
     }
-    $('bAttach').disabled = !!(chromeSt && chromeSt.connected); $('bShowChrome').disabled = !(chromeSt && chromeSt.connected);
-    $('bDisc').disabled = !(chromeSt && chromeSt.connected); $('bQuitChrome').disabled = !(chromeSt && (chromeSt.connected || chromeSt.alive));
-    updatePreviewBox();
+    $('chromeRow').hidden = e && ok;
+    $('bOpenChrome').textContent = e ? 'Ouvrir le navigateur' : 'Ouvrir ' + bName(); $('bOpenChrome').hidden = e && ok;
+    $('bAttach').hidden = e; $('bShowChrome').hidden = e; $('bShowChrome').textContent = 'Afficher ' + bName();
+    $('bAttach').disabled = ok; $('bShowChrome').disabled = !ok;
+    $('bDisc').disabled = !ok; $('bQuitChrome').disabled = !(cs && (cs.connected || cs.alive));
+    $('pvEmpty').hidden = G.grid ? true : (e ? ok : $('pvEmpty').hidden);
+    paintNav(); updatePreviewBox(); paintCells();
   }
   async function pollChrome() {
-    if (!api || P().mode !== 'chrome') return;
-    try { chromeSt = await api.chrome.status(cfg()); } catch (e) { chromeSt = null; }
+    if (!api) return;
+    await Promise.all(list().map(async function (inst) {
+      try { inst.chromeSt = await api.chrome.status(cfg(inst)); } catch (e) { inst.chromeSt = null; }
+    }));
     paintPrep();
   }
   setInterval(pollChrome, 3000);
-  async function openChrome(quiet) {
-    if (!api) { say('chromeMsg', 'Fonction disponible seulement dans l’application', 'bad'); return; }
-    say('chromeMsg', 'Ouverture de Chrome…');
+  async function openBrowser(inst, quiet) {
+    inst = inst || I();
+    var sayMsg = function (t, c) { if (isSel(inst)) say('chromeMsg', t, c); };
+    if (!api) { sayMsg('Fonction disponible seulement dans l’application', 'bad'); return; }
+    if (inst.opening) return;
+    inst.opening = true; sayMsg(inst.isEmb() ? 'Ouverture du navigateur intégré…' : 'Ouverture de ' + bName(inst) + '…'); if (isSel(inst)) paintPrep();
     try {
-      chromeSt = await api.chrome.open(cfg()); paintPrep();
-      try { await api.chrome.io.activate(previewTab); } catch (e) { /* ignore */ }      // Chrome ne dessine que l'onglet visible : l'aperçu suit l'onglet ramené devant
-      say('chromeMsg', quiet ? '' : 'Chrome est ouvert. Connectez-vous à PR.SOCIAL (validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».', 'ok');
-    } catch (e) { say('chromeMsg', e.message, 'bad'); throw e; }
+      syncLayout();
+      inst.chromeSt = await api.chrome.open(cfg(inst)); inst.opening = false; if (isSel(inst)) paintPrep(); else paintCells();
+      try { await api.chrome.io.activate(inst.id, inst.previewTab); } catch (e) { /* ignore */ }      // le navigateur ne dessine que l'onglet visible : la scène suit l'onglet ramené devant
+      sayMsg(quiet ? (inst.isEmb() ? hint(inst) : '') : hint(inst), quiet ? '' : 'ok');
+      syncLayout();
+    } catch (e) { inst.opening = false; if (isSel(inst)) paintPrep(); sayMsg(e.message, 'bad'); throw e; }
   }
-  $('bOpenChrome').onclick = function () { openChrome().catch(function () { /* message deja affiche */ }); };
+  $('bOpenChrome').onclick = function () { openBrowser(I()).catch(noop); };         // le message d'erreur est deja affiche
   $('bAttach').onclick = async function () {
-    try { chromeSt = await api.chrome.attach(cfg()); paintPrep(); say('chromeMsg', 'Connecté à Chrome', 'ok'); } catch (e) { say('chromeMsg', e.message, 'bad'); }
+    var inst = I();
+    try { inst.chromeSt = await api.chrome.attach(cfg(inst)); paintPrep(); say('chromeMsg', 'Connecté au navigateur', 'ok'); } catch (e) { say('chromeMsg', e.message, 'bad'); }
   };
-  $('bShowChrome').onclick = function () { api.chrome.io.activate(previewTab).catch(function (e) { say('chromeMsg', e.message, 'bad'); }); };
-  $('bDisc').onclick = async function () { try { await api.chrome.disconnect(); chromeSt = null; paintPrep(); say('chromeMsg', 'Déconnecté (Chrome reste ouvert)'); } catch (e) { say('chromeMsg', e.message, 'bad'); } };
+  $('bShowChrome').onclick = function () { var inst = I(); api.chrome.io.activate(inst.id, inst.previewTab).catch(function (e) { say('chromeMsg', e.message, 'bad'); }); };
+  $('bDisc').onclick = async function () { var inst = I(); try { await api.chrome.disconnect(inst.id); inst.chromeSt = null; paintPrep(); say('chromeMsg', 'Déconnecté (le navigateur reste ouvert)'); } catch (e) { say('chromeMsg', e.message, 'bad'); } };
   $('bQuitChrome').onclick = async function () {
-    if (bot && bot.running) { say('chromeMsg', 'Arrêtez d’abord le robot', 'bad'); return; }
-    try { await api.chrome.quit(); chromeSt = null; paintPrep(); say('chromeMsg', 'Chrome fermé'); } catch (e) { say('chromeMsg', e.message, 'bad'); }
+    var inst = I();
+    if (runningOf(inst)) { say('chromeMsg', 'Arrêtez d’abord le robot', 'bad'); return; }
+    try { await api.chrome.quit(inst.id); inst.chromeSt = null; paintPrep(); say('chromeMsg', 'Navigateur fermé'); } catch (e) { say('chromeMsg', e.message, 'bad'); }
   };
   if (api && api.chrome) {
-    api.chrome.onLog(function (m) { logLine('Chrome : ' + m); });
-    api.chrome.onDisconnected(function () { chromeSt = null; paintPrep(); say('chromeMsg', 'Chrome a été fermé ou la connexion est perdue', 'bad'); });
+    api.chrome.onLog(function (id, m) { if (insts[id]) logLine('Navigateur : ' + m, insts[id]); });
+    api.chrome.onDisconnected(function (id) {
+      var inst = insts[id]; if (!inst) return;
+      inst.chromeSt = null; if (isSel(inst)) { paintPrep(); say('chromeMsg', 'Le navigateur a été fermé ou la connexion est perdue', 'bad'); } else paintCells();
+    });
   }
 
-  // ================================================================ licence
+  // ================================================================ jeton (aucune licence : seulement des jetons créés dans l'application Admin de l'APK ; un seul pour tous les navigateurs)
   var COLORS = { green: 'ok', amber: 'warn', red: 'bad' };
   function chipText(i) {
-    if (!i) return 'Licence';
-    if (!i.active) return 'Licence requise';
+    if (!i) return 'Jeton';
+    if (!i.active) return 'Jeton requis';
     var d = Math.floor(i.remainingMs / 86400000), h = Math.floor(i.remainingMs % 86400000 / 3600000);
-    return 'Licence · ' + (d > 0 ? d + ' j' : h > 0 ? h + ' h' : '< 1 h');
+    return 'Jeton · ' + (d > 0 ? d + ' j' : h > 0 ? h + ' h' : '< 1 h');
   }
   function paintLicense(i) {
     licInfo = i;
     var s = i ? (COLORS[i.color] || 'warn') : 'bad';
     $('licLed').setAttribute('data-s', s); $('lsLed').setAttribute('data-s', s);
     $('licChipT').textContent = chipText(i);
-    $('lsTitle').textContent = i ? i.title.replace(/^●\s*/, '') : 'Licence indisponible';
+    $('lsTitle').textContent = i ? i.title.replace(/^●\s*/, '') : 'Jeton indisponible';
     $('lsText').textContent = i ? i.text : 'Cette fonction est disponible seulement dans l’application installée.';
     $('devCode').textContent = i ? i.device : 'TB-····-····';
     paintPrep();
@@ -359,16 +592,16 @@
   $('bCopyDev').onclick = async function () { try { await api.contact.copyDevice(); say('tokenMsg', 'Code appareil copié', 'ok'); } catch (e) { say('tokenMsg', e.message, 'bad'); } };
   $('bWa').onclick = async function () { try { await api.contact.whatsapp(); say('contactMsg', 'WhatsApp ouvert avec le message prêt (code appareil inclus).', 'ok'); } catch (e) { say('contactMsg', e.message, 'bad'); } };
   $('bTg').onclick = async function () { try { await api.contact.telegram(); say('contactMsg', 'Telegram ouvert. Le message est copié : collez-le dans la discussion (Ctrl+V).', 'ok'); } catch (e) { say('contactMsg', e.message, 'bad'); } };
-  // licence revérifiée toutes les 30 s : si elle expire pendant que le robot tourne, il s'arrête
+  // jeton revérifié toutes les 30 s : s'il expire pendant que les robots tournent, ils s'arrêtent tous
   setInterval(async function () {
     var i = await refreshLicense();
-    if (api && bot && bot.running && (!i || !i.active)) bot.stop('Licence expirée ou invalide : collez un nouveau jeton');
+    if (api && (!i || !i.active)) list().forEach(function (inst) { stopInst(inst, 'Jeton expiré ou invalide : collez un nouveau jeton'); });
   }, 30000);
   setInterval(function () { if (api) api.license.sync().then(paintLicense).catch(function () { /* hors ligne */ }); }, 30 * 60000);
 
   // ================================================================ statistiques et journal
   function renderStats() {
-    var w = stats.week().slice().reverse(), mx = Math.max.apply(null, w.map(function (d) { return d.v[0]; }).concat([1]));
+    var inst = I(), w = inst.stats.week().slice().reverse(), mx = Math.max.apply(null, w.map(function (d) { return d.v[0]; }).concat([1]));
     var box = $('bars'); box.innerHTML = '';
     w.forEach(function (d) {
       var c = document.createElement('div'); c.className = 'bar'; c.title = d.label + ' : ' + d.v[0] + ' validée(s)';
@@ -377,19 +610,26 @@
       var l = document.createElement('span'); l.textContent = d.label === "Aujourd'hui" ? 'auj.' : d.label;
       c.appendChild(n); c.appendChild(i); c.appendChild(l); box.appendChild(c);
     });
-    $('statsTxt').textContent = stats.text();
+    var all = list().map(function (x) { return x.stats.doneToday(); });
+    $('statsTxt').textContent = (G.count > 1 ? 'Navigateur ' + inst.id + ' (aujourd’hui, tous les navigateurs : ' + all.reduce(function (a, b) { return a + b; }, 0) + ')\n' : '') + inst.stats.text();
   }
-  $('bClear').onclick = function () { if (bot) bot.journal = []; uiLog = []; renderLogs([]); };
+  $('bClear').onclick = function () { var inst = I(); if (inst.bot) inst.bot.journal = []; inst.uiLog = []; renderLogs([]); };
   $('bCopy').onclick = function () {
     var t = $('logBox').textContent, w = api && api.writeClipboard ? api.writeClipboard(t) : (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.resolve());
-    Promise.resolve(w).then(function () { $('bCopy').textContent = 'Copié ✔'; setTimeout(function () { $('bCopy').textContent = 'Copier'; }, 1200); }).catch(function () { /* ignore */ });
+    Promise.resolve(w).then(function () { $('bCopy').textContent = 'Copié ✔'; setTimeout(function () { $('bCopy').textContent = 'Copier'; }, 1200); }).catch(noop);
   };
 
   // ================================================================ démarrage de l'interface
-  applySkin(); fillSettings(); paintDay(); paint(new window.PRBot.Bot({ now: Date.now, sleep: function () { return Promise.resolve(); } }, {}).state());
+  applySkin(); renderInst(); fillSettings(); paintDay(); paintDom(IDLE); showStageTabs(I());
   refreshLicense().then(function () { if (api && licInfo && !licInfo.active) showView('license'); });
-  if (api && P().autoConnect && P().mode === 'chrome') {
-    api.chrome.status(cfg()).then(function (s) { if (s.alive && !s.connected) return api.chrome.attach(cfg()); return s; }).then(function (s) { chromeSt = s; paintPrep(); }).catch(function () { pollChrome(); });
-  } else { paintPrep(); }
-  window.__prbotUi = { start: start, showView: showView, state: function () { return { bot: bot, chrome: chromeSt, lic: licInfo, prefs: P() }; } };   // pour les tests
+  if (api) {
+    syncLayout();
+    list().forEach(function (inst) {
+      if (inst.isEmb()) openBrowser(inst, true).catch(noop);                            // navigateur intégré : s'ouvre tout seul, prêt pour la connexion
+      else if (inst.P().autoConnect) api.chrome.status(cfg(inst)).then(function (s) { if (s.alive && !s.connected) return api.chrome.attach(cfg(inst)); return s; }).then(function (s) { inst.chromeSt = s; paintPrep(); }).catch(function () { pollChrome(); });
+    });
+  }
+  paintPrep();
+  window.__prbotUi = { start: function () { return start(I()); }, showView: showView, syncLayout: syncLayout, select: select, addInst: addInst,
+    state: function () { var i = I(); return { bot: i.bot, chrome: i.chromeSt, lic: licInfo, prefs: P(), sel: G.sel, count: G.count, bots: list().map(function (x) { return x.bot; }) }; } };   // pour les tests
 })();

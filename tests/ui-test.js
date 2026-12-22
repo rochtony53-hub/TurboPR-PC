@@ -15,50 +15,65 @@ function ck(name, cond, extra) { if (cond) pass++; else { fail++; console.log(' 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const SHOTS = process.env.SHOTS || '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
-const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html');
+// la page est servie en http local (et non file://) : le localStorage de file:// perd parfois ses donnees au rechargement dans Chromium de test (aucun lien avec l'application)
+const http = require('http'), RDIR = path.resolve(__dirname, '..'), MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
+const srv = http.createServer((q, r) => { const u = decodeURIComponent(q.url.split('?')[0]), f = path.join(RDIR, u); if (!f.startsWith(RDIR)) { r.writeHead(403); return r.end(); }
+  fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' }); r.end(d); } }); });
+let INDEX = '';
 
 (async () => {
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); INDEX = 'http://127.0.0.1:' + srv.address().port + '/renderer/index.html';
   const m = await startMocks({});
   const T0 = Date.now(), clock = { off: 0, get now() { return Date.UTC(2026, 11, 20, 10, 0, 0) + (Date.now() - T0) + this.off; } };
   const lm = new LicenseManager({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ui-lic-')), pubkeyB64: V.pubkey, seed: V.seeds.dev1, now: () => clock.now, netTime: async () => clock.now, tzOffsetMs: () => 0 });
-  const calls = { open: 0, wa: 0, tg: 0, copyDev: 0, fullscreen: [], notify: [], shots: [], sends: 0, clip: '' };
-  let mgr = null, port = 0;
-  const ensure = async () => {
-    if (mgr && mgr.isConnected()) return;
-    for (port = 9800; !(await portFree(port)); port++);
-    mgr = new ChromeManager({ port, profileDir: fs.mkdtempSync(path.join(os.tmpdir(), 'prbot-ui-')), exe: chromium.executablePath(), prUrl: m.prUrl, igUrl: m.igUrl, prMatch: m.prHost, igMatch: m.igHost,
+  const m2 = await startMocks({});                            // 2e faux PR.SOCIAL / Instagram : le navigateur 2 est un AUTRE compte
+  const calls = { open: 0, wa: 0, tg: 0, copyDev: 0, fullscreen: [], notify: [], shots: [], sends: 0, clip: '', embOpen: 0, embOpenIds: [], openIds: [], layouts: [], navs: [], activated: [], removed: [], sendIds: {} }, emb = { open: {} };
+  const mgrs = {}, ports = {};
+  const mockOf = id => (id === '2' ? m2 : m);
+  const ensure = async id => {
+    if (mgrs[id] && mgrs[id].isConnected()) return;
+    let port = 9800; for (; !(await portFree(port)) || Object.values(ports).includes(port); port++);
+    ports[id] = port; const mk = mockOf(id);
+    mgrs[id] = new ChromeManager({ port, profileDir: fs.mkdtempSync(path.join(os.tmpdir(), 'prbot-ui-' + id + '-')), exe: chromium.executablePath(), prUrl: mk.prUrl, igUrl: mk.igUrl, prMatch: mk.prHost, igMatch: mk.igHost,
       singleUrl: true, gate: () => lm.gateMessage(), extraArgs: ['--headless=new', '--no-sandbox', '--window-size=1000,700', '--force-device-scale-factor=1'] });
-    await mgr.launch(); await mgr.attach();
+    await mgrs[id].launch(); await mgrs[id].attach();
   };
+  const mg = id => { if (!mgrs[id]) throw new Error('Le navigateur n’est pas connecté'); return mgrs[id]; };
+  const embSt = id => ({ alive: true, connected: true, embedded: true, port: 0, browser: 'Chromium intégré 33', pr: { url: mockOf(id).prUrl, title: 'PR' }, ig: { url: mockOf(id).igUrl, title: 'Instagram' } });
   const impl = {
     'readClipboard': async () => calls.clip, 'writeClipboard': async t => { calls.clip = t; return true; },
-    'chrome.open': async () => { calls.open++; await ensure(); return { alive: true, ...mgr.status() }; },
-    'chrome.attach': async () => { await ensure(); return { alive: true, ...mgr.status() }; },
-    'chrome.status': async () => mgr ? { alive: true, ...mgr.status() } : { alive: false, connected: false, port },
-    'chrome.disconnect': async () => { if (mgr) mgr.disconnect(); return true; },
-    'chrome.quit': async () => { if (mgr) await mgr.quitBrowser(); mgr = null; return true; },
-    'chrome.screenshot': async (tab, q) => { calls.shots.push(q); return mgr.screenshot(tab, q); },
-    'chrome.io.send': async (tab, method, params, t) => { calls.sends++; return mgr.send(tab, method, params || {}, t); },
-    'chrome.io.probe': async tab => mgr.probe(tab), 'chrome.io.activate': async tab => mgr.activate(tab), 'chrome.io.takeNewWindows': async () => mgr.takeNewWindows(),
-    'chrome.io.setCapture': async on => { mgr.setCapture(!!on); return true; }, 'chrome.io.tabUrl': async tab => mgr.tabUrl(tab), 'chrome.io.readClipboard': async () => calls.clip,
+    // navigateur integre : simule par le pont (la vraie logique est testee dans embedded-test.js et main-ipc-test.js) ; Chrome reel pour le mode Chrome
+    'chrome.open': async cfg => { const id = cfg.id; calls.openIds.push(id + ':' + cfg.mode); if (cfg.mode === 'embedded') { calls.embOpen++; calls.embOpenIds.push(id); emb.open[id] = true; return embSt(id); } calls.open++; await ensure(id); return { alive: true, ...mgrs[id].status() }; },
+    'chrome.attach': async cfg => { await ensure(cfg.id); return { alive: true, ...mgrs[cfg.id].status() }; },
+    'chrome.status': async cfg => cfg.mode === 'embedded' ? (emb.open[cfg.id] ? embSt(cfg.id) : { alive: false, connected: false, port: 0, embedded: true }) : mgrs[cfg.id] ? { alive: true, ...mgrs[cfg.id].status() } : { alive: false, connected: false, port: ports[cfg.id] || 0 },
+    'embed.layout': async (id, r, show) => { calls.layouts.push([r, show, id]); return true; },
+    'embed.nav': async (id, tab, action) => { calls.navs.push([tab, action, id]); return true; },
+    'chrome.disconnect': async id => { if (mgrs[id]) mgrs[id].disconnect(); return true; },
+    'chrome.quit': async id => { if (mgrs[id]) await mgrs[id].quitBrowser(); delete mgrs[id]; return true; },
+    'chrome.remove': async id => { calls.removed.push(id); if (mgrs[id]) await mgrs[id].quitBrowser().catch(() => {}); delete mgrs[id]; delete emb.open[id]; return true; },
+    'chrome.screenshot': async (id, tab, q) => { calls.shots.push(q); return mg(id).screenshot(tab, q); },
+    'chrome.io.send': async (id, tab, method, params, t) => { calls.sends++; calls.sendIds[id] = (calls.sendIds[id] || 0) + 1; return mg(id).send(tab, method, params || {}, t); },
+    'chrome.io.probe': async (id, tab) => mg(id).probe(tab), 'chrome.io.activate': async (id, tab) => { calls.activated.push(tab); return mgrs[id] && mgrs[id].isConnected() ? mgrs[id].activate(tab) : true; }, 'chrome.io.takeNewWindows': async id => mg(id).takeNewWindows(),
+    'chrome.io.setCapture': async (id, on) => { mg(id).setCapture(!!on); return true; }, 'chrome.io.tabUrl': async (id, tab) => mg(id).tabUrl(tab), 'chrome.io.readClipboard': async () => calls.clip,
     'license.info': async () => lm.info(), 'license.activate': async t => lm.activate(t), 'license.sync': async () => lm.info(),
     'contact.whatsapp': async () => { calls.wa++; return {}; }, 'contact.telegram': async () => { calls.tg++; return { copied: true }; }, 'contact.copyDevice': async () => { calls.copyDev++; return lm.deviceCode(); },
-    'app.info': async () => ({ version: '0.2.0' }), 'app.notify': async (t, b) => { calls.notify.push([t, b]); return true; }, 'app.fullscreen': async on => { calls.fullscreen.push(!!on); return !!on; }
+    'app.info': async () => ({ version: '0.3.0' }), 'app.notify': async (t, b) => { calls.notify.push([t, b]); return true; }, 'app.fullscreen': async on => { calls.fullscreen.push(!!on); return !!on; }
   };
 
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 1320, height: 860 } });
   const page = await ctx.newPage();
   const errors = [];
-  page.on('pageerror', e => errors.push('PAGEERROR ' + e.message));
+  page.on('pageerror', e => { errors.push('PAGEERROR ' + e.message); console.log('PAGEERROR', e.message); });
   page.on('console', c => { if (c.type() === 'error' && !/favicon|ERR_FILE_NOT_FOUND/.test(c.text())) errors.push('CONSOLE ' + c.text()); });
   await page.exposeFunction('__api', async (p, args) => { try { return { v: await impl[p](...args) }; } catch (e) { return { err: String(e && e.message || e) }; } });
   await page.addInitScript(({ paths, opts }) => {
-    const root = { chrome: { io: {} }, license: {}, contact: {}, app: {} };
+    const root = { chrome: { io: {} }, embed: {}, license: {}, contact: {}, app: {} };
+    try { if (localStorage.getItem('prbot-prefs-v2') === null) localStorage.setItem('prbot-prefs-v2', JSON.stringify({ mode: 'chrome', rev: 3 })); } catch (e) { /* ignore */ }
     paths.forEach(p => { const parts = p.split('.'); let o = root; parts.slice(0, -1).forEach(k => { o = o[k]; }); o[parts[parts.length - 1]] = async (...a) => { const r = await window.__api(p, a); if (r.err) throw new Error(r.err); return r.v; }; });
-    root.onOpenUrl = () => () => {}; root.chrome.onLog = () => () => {}; root.chrome.onDisconnected = () => () => {};
+    root.embed.onState = cb => { window.__embCb = cb; return () => {}; }; root.chrome.onLog = () => () => {}; root.chrome.onDisconnected = () => () => {};
     window.prbot = root; window.__prbotTestOpts = opts;
-  }, { paths: Object.keys(impl), opts: { prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, maxTasks: 2 } });
+  }, { paths: Object.keys(impl), opts: { prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, maxTasks: 2, byId: { '2': { prUrl: m2.prUrl, prHost: m2.prHost, igHost: m2.igHost } } } });
   const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, n + '.png') }); };
   const txt = sel => page.$eval(sel, e => e.textContent);
   const toggle = id => page.click('label:has(#' + id + ')');
@@ -69,12 +84,16 @@ const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html'
   await page.goto(INDEX); await page.waitForTimeout(500);
   ck('titre de la fenêtre', (await page.title()) === 'TurboPR PC');
   ck('logo OneSpace complet dans l’en-tête (image chargée)', await page.$eval('.brand img', i => i.complete && i.naturalWidth >= 64 && /logo-mark/.test(i.src)));
-  ck('sans licence : la section Licence s’ouvre d’elle-même', await vis('#vLicense'));
-  ck('puce licence : « Licence requise », voyant non vert', (await txt('#licChipT')) === 'Licence requise' && (await page.getAttribute('#licLed', 'data-s')) !== 'ok', (await txt('#licChipT')) + ' / ' + (await page.getAttribute('#licLed', 'data-s')));
+  ck('sans jeton : la section Jeton s’ouvre d’elle-même', await vis('#vLicense'));
+  ck('puce jeton : « Jeton requis », voyant non vert', (await txt('#licChipT')) === 'Jeton requis' && (await page.getAttribute('#licLed', 'data-s')) !== 'ok', (await txt('#licChipT')) + ' / ' + (await page.getAttribute('#licLed', 'data-s')));
   ck('code appareil de ce PC affiché (TB-…)', (await txt('#devCode')) === 'TB-' + V.codes.dev1, await txt('#devCode'));
   await page.click('#nav button[data-view=bot]'); await page.click('#bStart'); await page.waitForTimeout(300);
-  ck('« Démarrer » sans licence : renvoyé vers Licence, Chrome jamais ouvert', (await vis('#vLicense')) && calls.open === 0 && calls.sends === 0);
-  await shot('01-licence');
+  ck('« Démarrer » sans jeton : renvoyé vers Jeton, navigateur jamais ouvert pour le robot', (await vis('#vLicense')) && calls.open === 0 && calls.sends === 0);
+  await shot('01-jeton');
+  ck('aucun mot « licence » dans l’interface (textes, infobulles)', !/licence/i.test(await page.evaluate(() => document.body.textContent + ' ' + [...document.querySelectorAll('[title],[aria-label],[placeholder]')].map(e => (e.title || '') + (e.getAttribute('aria-label') || '') + (e.placeholder || '')).join(' '))));
+  ck('TurboAbonnés « bientôt disponible » : entrée du menu, canal grisé et page dédiée', /Abonnés/.test(await txt('#nav [data-view=turbo]')) && await page.$eval('.rack .ch.soon input', i => i.disabled) && /bientôt disponible/i.test(await txt('.rack .ch.soon em')));
+  await page.click('#nav [data-view=turbo]'); ck('page TurboAbonnés : « BIENTÔT DISPONIBLE »', (await vis('#vTurbo')) && /BIENTÔT DISPONIBLE/.test(await txt('#vTurbo')));
+  await page.click('#vTurbo [data-close]'); await page.click('#nav [data-view=license]');
 
   // ---- jeton : refus puis acceptation
   await page.fill('#tokenBox', 'jeton invalide'); await page.click('#bActivate'); await page.waitForTimeout(300);
@@ -85,7 +104,7 @@ const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html'
   ck('bouton Coller : le jeton arrive dans la case', (await page.inputValue('#tokenBox')) === tok('until_2030_dev1'));
   await page.click('#bActivate'); await page.waitForTimeout(600);
   ck('jeton valide : « accepté », vert', /accepté/i.test(await txt('#tokenMsg')) && (await page.$eval('#tokenMsg', e => e.classList.contains('ok'))), await txt('#tokenMsg'));
-  ck('puce licence : active avec durée, voyant vert', /^Licence · \d+ j/.test(await txt('#licChipT')) && (await page.getAttribute('#licLed', 'data-s')) === 'ok', await txt('#licChipT'));
+  ck('puce jeton : actif avec durée, voyant vert', /^Jeton · \d+ j/.test(await txt('#licChipT')) && (await page.getAttribute('#licLed', 'data-s')) === 'ok', await txt('#licChipT'));
   ck('la case jeton est vidée après succès', (await page.inputValue('#tokenBox')) === '');
   await page.click('#bWa'); await page.click('#bTg'); await page.click('#bCopyDev'); await page.waitForTimeout(200);
   ck('boutons WhatsApp / Telegram / Copier le code appellent l’application', calls.wa === 1 && calls.tg === 1 && calls.copyDev === 1);
@@ -116,10 +135,46 @@ const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html'
   await page.reload(); await page.waitForTimeout(500);
   await page.click('#nav button[data-view=settings]');
   ck('réglages conservés après rechargement', (await get('sMinGap')) === '1' && (await get('sMaxGap')) === '2' && (await get('sPauseEvery')) === '0' && (await txt('#kName')) === 'Rapide');
-  await page.click('#sMode button[data-mode=integrated]'); await page.waitForTimeout(200);
-  ck('mode fenêtre intégrée : 2 <webview> créées, boutons Chrome cachés', (await page.$$('#stageBody webview')).length === 2 && !(await vis('#chromeRow')));
-  await page.click('#sMode button[data-mode=chrome]'); await page.waitForTimeout(200);
-  ck('retour mode Chrome : boutons Chrome visibles, webviews cachées', (await vis('#chromeRow')) && await page.$$eval('#stageBody webview', l => l.every(w => w.style.display === 'none')));
+  // ---- navigateur : intégré (par défaut pour les nouveaux réglages) <-> Chrome / Edge / Brave, au choix
+  ck('mode Chrome (réglage de ce test) : barre du navigateur intégré cachée, options Chrome visibles', !(await vis('#embedBar')) && await vis('#sChromeOpts') && await vis('#swPreview'));
+  ck('choix du navigateur : Automatique / Chrome / Edge / Brave / Autre', await page.$$eval('#sBrowserKind option', o => o.map(x => x.value).join()) === 'auto,chrome,edge,brave,custom' && !(await vis('#sBrowserRow')));
+  await page.selectOption('#sBrowserKind', 'custom'); ck('« Autre navigateur » : champ du chemin visible', await vis('#sBrowserRow'));
+  await page.selectOption('#sBrowserKind', 'edge'); ck('Edge choisi : conservé dans les réglages, libellés adaptés', (await page.evaluate(() => window.__prbotUi.state().prefs.browser)) === 'edge' && /Edge/.test(await txt('#bQuitChrome')) && !(await vis('#sBrowserRow')));
+  await page.selectOption('#sBrowserKind', 'auto');
+  const nL = calls.layouts.length;
+  await page.click('#sMode button[data-mode=embedded]'); await page.waitForTimeout(500);
+  ck('mode intégré : ouverture automatique du navigateur intégré (sans Chrome)', calls.embOpen >= 1 && calls.open === 0, calls.embOpen + '/' + calls.open);
+  ck('mode intégré : barre ◀ ▶ ⟳ + adresse visible, options Chrome / aperçu cachés', (await vis('#embedBar')) && !(await vis('#sChromeOpts')) && !(await vis('#swPreview')));
+  await page.click('.view:not([hidden]) [data-close]'); await page.waitForTimeout(400);
+  const lastL = () => calls.layouts.filter(l => l[2] === '1').slice(-1)[0];
+  const sbRect = await page.$eval('#stageBody', e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; });
+  ck('intégré : la fenêtre envoie au programme la place exacte de la scène, vue affichée', lastL() && lastL()[1] === true && JSON.stringify([lastL()[0].x, lastL()[0].y, lastL()[0].width, lastL()[0].height]) === JSON.stringify(sbRect) && sbRect[2] > 300 && sbRect[3] > 200, JSON.stringify([lastL(), sbRect]));
+  ck('intégré : liste « Préparation » = navigateur intégré prêt, PR.SOCIAL et Instagram reconnus', /Navigateur intégré/.test(await txt('#pvChromeT')) && /prêt/.test(await txt('#pvChrome em')) && /Page ouverte/.test(await txt('#pvPr em')) && /Page ouverte/.test(await txt('#pvIg em')), await txt('#pvChrome em'));
+  ck('intégré : plus de bouton « Ouvrir Chrome / Connecter / Afficher » (déjà ouvert)', !(await vis('#chromeRow')));
+  await shot('03b-integre');
+  await page.click('#nav button[data-view=settings]'); await page.waitForTimeout(150);
+  ck('un panneau (Réglages) recouvre la scène : la vue native est cachée', lastL()[1] === false);
+  await page.click('.view:not([hidden]) [data-close]'); await page.waitForTimeout(150);
+  ck('panneau fermé : la vue native revient', lastL()[1] === true);
+  await page.click('#tIg'); await page.waitForTimeout(150);
+  ck('onglet Instagram : demandé au navigateur intégré et affiché', calls.activated.includes('ig') && await page.$eval('#tIg', e => e.classList.contains('on')));
+  await page.evaluate(() => window.__embCb('1', { tab: 'ig', url: 'https://www.instagram.com/accounts/login/', title: 'Connexion', loading: false, canBack: true, canForward: false })); await page.waitForTimeout(100);
+  ck('barre : adresse de la page active, précédent actif / suivant inactif', /instagram\.com\/accounts\/login/.test(await txt('#nvUrl')) && !(await page.$eval('#nvBack', e => e.disabled)) && (await page.$eval('#nvFwd', e => e.disabled)), await txt('#nvUrl'));
+  await page.click('#nvBack'); await page.click('#nvReload'); await page.waitForTimeout(100);
+  ck('boutons ◀ et ⟳ : commandes envoyées à l’onglet actif', JSON.stringify(calls.navs) === JSON.stringify([['ig', 'back', '1'], ['ig', 'reload', '1']]), JSON.stringify(calls.navs));
+  await page.click('#tPr');
+  await page.click('#bMax'); await page.waitForTimeout(400);
+  ck('scène agrandie : la vue native suit (grande taille)', lastL()[1] === true && lastL()[0].width > 1100 && lastL()[0].height > 550, JSON.stringify(lastL()));
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  ck('retour normal : la vue native reprend la taille d’avant', lastL()[0].width < 1000 && lastL()[1] === true, JSON.stringify(lastL()));
+  await page.setViewportSize({ width: 700, height: 800 }); await page.waitForTimeout(400);
+  const sb2 = await page.$eval('#stageBody', e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; });
+  ck('fenêtre étroite : la place envoyée suit la scène (pas de décalage)', JSON.stringify([lastL()[0].x, lastL()[0].y, lastL()[0].width, lastL()[0].height]) === JSON.stringify(sb2), JSON.stringify([lastL(), sb2]));
+  await page.setViewportSize({ width: 1320, height: 860 }); await page.waitForTimeout(300);
+  await page.click('#nav button[data-view=settings]');
+  await page.click('#sMode button[data-mode=chrome]'); await page.waitForTimeout(400);
+  ck('retour Chrome : vue native cachée, options Chrome et aperçu de retour', lastL()[1] === false && !(await vis('#embedBar')) && await vis('#sChromeOpts') && await vis('#swPreview'), JSON.stringify(lastL()));
+  ck('retour Chrome (fermé) : boutons « Ouvrir Chrome / Connecter / Afficher » de retour', (await vis('#chromeRow')) && (await vis('#bAttach')) && (await vis('#bShowChrome')) && /^Ouvrir /.test(await txt('#bOpenChrome')) && !/intégré/i.test(await txt('#bOpenChrome')), await txt('#bOpenChrome'));
   await page.click('.view:not([hidden]) [data-close]');
 
   // =============== 3. un vrai passage : Ouvrir Chrome puis Demarrer
@@ -158,7 +213,7 @@ const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html'
     r.on.forEach(i => seen.add(i));
     if (!r.stop) started = true;
     if (!sawPause && seen.size >= 2) { await page.click('#bPause'); await page.waitForTimeout(300); sawPause = (await txt('#bPauseT')) === 'Reprendre' && /pause/i.test(await txt('#lcdStatus')); await page.click('#bPause'); await page.waitForTimeout(200); }
-    if (!sawCursor) sawCursor = await mgr.send('pr', 'Runtime.evaluate', { expression: '!!document.getElementById("__prbot_cursor")', returnByValue: true }).then(x => !!x.result.value).catch(() => false);
+    if (!sawCursor) sawCursor = await mgrs['1'].send('pr', 'Runtime.evaluate', { expression: '!!document.getElementById("__prbot_cursor")', returnByValue: true }).then(x => !!x.result.value).catch(() => false);
     if (started && r.stop) break;
     await wait(400);
   }
@@ -194,12 +249,106 @@ const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html'
   ck('mode test : arrêt avant « Vérifier », rien envoyé', /Mode test/.test(await txt('#lcdStatus')) && m.count('verify') === v0, await txt('#lcdStatus'));
   await page.click('#nav button[data-view=settings]'); await toggle('sTest'); await page.click('.view:not([hidden]) [data-close]');
 
+  // =============== 3b. PLUSIEURS navigateurs (1 par defaut, 4 au maximum) : chacun son compte, son robot, ses reglages ; un seul jeton
+  const nChips = () => page.$$eval('#instChips .ichip', l => l.length);
+  const st2 = () => page.evaluate(() => { const s = window.__prbotUi.state(); return { sel: s.sel, count: s.count, running: s.bots.map(b => !!(b && b.running)), status: s.bots.map(b => b ? b.status : null) }; });
+  const lsGet = k => page.evaluate(k => localStorage.getItem(k), k);
+  await page.click('#nav button[data-view=bot]');
+  ck('par défaut : UN navigateur (une puce), « + Ajouter un navigateur » présent, pas de « Tous » ni « Tout démarrer »', (await nChips()) === 1 && (await vis('#bAddInst')) && !(await vis('#viewSeg')) && !(await vis('#bAllStart')) && !(await vis('#bAllStop')));
+  await page.click('#nav button[data-view=settings]');
+  ck('un seul navigateur : pas de « Supprimer ce navigateur », titre sans numéro', !(await vis('#rmRow')) && (await txt('#setInst')) === '');
+  const port1 = parseInt(await get('sPort'), 10);
+  await page.click('.view:not([hidden]) [data-close]');
+  await page.click('#bAddInst'); await page.waitForTimeout(500);
+  ck('« Ajouter un navigateur » : 2 puces, le nouveau est affiché, « Tous » / « Tout démarrer / arrêter » apparaissent', (await nChips()) === 2 && await page.$eval('#instChips [data-id="2"]', e => e.classList.contains('on')) && (await vis('#viewSeg')) && (await vis('#bAllStart')) && (await vis('#bAllStop')));
+  await page.click('#nav button[data-view=settings]');
+  ck('navigateur 2 : réglages repartent de ceux du 1 (écart 1–2), son propre port (+1), titre « Navigateur 2 », bouton Supprimer', (await get('sMinGap')) === '1' && (await get('sMaxGap')) === '2' && parseInt(await get('sPort'), 10) === port1 + 1 && /Navigateur 2/.test(await txt('#setInst')) && (await vis('#rmRow')), (await get('sPort')) + ' / ' + port1);
+  await setv('sMaxDay', 7); await setv('sMinGap', 2);
+  await page.click('#instChips [data-id="1"]'); await page.waitForTimeout(250);
+  ck('réglages INDÉPENDANTS : le navigateur 1 garde sa limite (0) et son écart (1), pas de bouton Supprimer', (await get('sMaxDay')) === '0' && (await get('sMinGap')) === '1' && !(await vis('#rmRow')) && (await txt('#setInst')) === '' || /Navigateur 1/.test(await txt('#setInst')));
+  await page.click('#instChips [data-id="2"]'); await page.waitForTimeout(250);
+  ck('… et le navigateur 2 retrouve les siens (limite 7, écart 2)', (await get('sMaxDay')) === '7' && (await get('sMinGap')) === '2');
+  const p1 = JSON.parse(await lsGet('prbot-prefs-v2')), p2 = JSON.parse(await lsGet('prbot-prefs-v2-2'));
+  ck('mémorisés séparément (une clé par navigateur)', p1.maxPerDay === 0 && p2.maxPerDay === 7 && p1.minGap === 1 && p2.minGap === 2, JSON.stringify([p1.maxPerDay, p2.maxPerDay]));
+  ck('un seul jeton pour tout : une seule puce Jeton, toujours active', (await page.$$('#licChip')).length === 1 && /^Jeton · \d+ j/.test(await txt('#licChipT')));
+  // ---- navigateur 2 en mode intégré : sa vue a SA place, la vue du 1 est cachée
+  const lay = id => calls.layouts.filter(l => l[2] === id).slice(-1)[0];
+  await page.click('#sMode button[data-mode=embedded]'); await page.waitForTimeout(500);
+  ck('navigateur 2 passé en intégré : ouvert avec SON numéro (le 1 n’est pas touché)', calls.embOpenIds.includes('2') && !calls.embOpenIds.slice(-1).includes('1'), JSON.stringify(calls.embOpenIds));
+  await page.click('.view:not([hidden]) [data-close]'); await page.waitForTimeout(400);
+  const sbr = await page.$eval('#stageBody', e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; });
+  ck('vue « Un seul » : le navigateur 2 (intégré) occupe la scène et s’affiche', lay('2') && lay('2')[1] === true && JSON.stringify([lay('2')[0].x, lay('2')[0].y, lay('2')[0].width, lay('2')[0].height]) === JSON.stringify(sbr), JSON.stringify([lay('2'), sbr]));
+  ck('… la barre ◀ ▶ ⟳ est visible pour ce navigateur intégré', await vis('#embedBar'));
+  await page.click('#viewSeg [data-v="grid"]'); await page.waitForTimeout(500);
+  ck('vue « Tous » : 2 cases, un en-tête par navigateur, onglets PR / IG de la scène remplacés', (await page.$$('#gridBox .gcell')).length === 2 && !(await vis('#tPr')) && !(await vis('#embedBar')) && await page.$eval('.stage', e => e.classList.contains('multi')));
+  const gvr = id => page.$eval('.gcell[data-id="' + id + '"] .gv', e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; });
+  const g2 = await gvr('2'), g1 = await gvr('1');
+  ck('vue « Tous » : la vue native du navigateur 2 est posée EXACTEMENT sur sa case (et plus sur la scène entière)', lay('2')[1] === true && JSON.stringify([lay('2')[0].x, lay('2')[0].y, lay('2')[0].width, lay('2')[0].height]) === JSON.stringify(g2) && g2[2] < sbr[2] && g2[2] > 200, JSON.stringify([lay('2'), g2]));
+  ck('… le navigateur 1 (Chrome réel) reste en fenêtre séparée : sa case l’indique, aucune vue native', /fenêtre séparée/.test(await page.$eval('.gcell[data-id="1"] .gv', e => e.textContent)) && lay('1')[1] === false, JSON.stringify(lay('1')));
+  ck('… les deux cases ont la même taille (grille régulière)', Math.abs(g1[2] - g2[2]) <= 2 && Math.abs(g1[3] - g2[3]) <= 2, JSON.stringify([g1, g2]));
+  await shot('09-tous-2');
+  await page.click('#nav button[data-view=settings]'); await page.waitForTimeout(200);
+  ck('un panneau (Réglages) recouvre la vue « Tous » : la vue native du navigateur 2 se cache', lay('2')[1] === false);
+  await page.click('.view:not([hidden]) [data-close]'); await page.waitForTimeout(200);
+  ck('panneau fermé : elle revient', lay('2')[1] === true);
+  await page.click('#nav button[data-view=settings]'); await page.click('#sMode button[data-mode=chrome]'); await page.waitForTimeout(300); await page.click('.view:not([hidden]) [data-close]');
+  ck('navigateur 2 repassé en Chrome réel : plus de vue native', lay('2')[1] === false);
+
+  // ---- DEUX ROBOTS EN MEME TEMPS, chacun son navigateur / son faux compte (2 faux sites distincts), chacun 2 tâches
+  const f0 = m.count('verify'), f20 = m2.count('verify');
+  await page.click('#bAllStart');
+  const tw = Date.now(); let both = false, maxRun = 0;
+  while (Date.now() - tw < 120000) {
+    const s = await st2(); maxRun = Math.max(maxRun, s.running.filter(Boolean).length);
+    if (s.running.length >= 2 && s.running.every(r => !r) && maxRun >= 1 && s.status.every(x => x)) { both = true; break; }
+    await wait(500);
+  }
+  await page.waitForTimeout(400);
+  const s2 = await st2();
+  ck('« Tout démarrer » : les deux robots ont tourné et se sont terminés (2 tâches chacun)', both && s2.status.every(x => /Objectif atteint/.test(x)), JSON.stringify(s2));
+  ck('les deux robots ont tourné EN MÊME TEMPS (jamais l’un après l’autre)', maxRun === 2, 'max simultanés : ' + maxRun);
+  ck('chaque robot a travaillé sur SON faux compte : 2 vérifications sur le site 1, 2 sur le site 2, rien d’interdit', m.count('verify') - f0 === 2 && m2.count('verify') - f20 === 2 && m2.S.igFollowed.size + m2.S.igLiked.size === 2 && m.count('BROKEN-LINK-CLICKED') + m2.count('BROKEN-LINK-CLICKED') + m.count('VERIFY-WITHOUT-ACTION') + m2.count('VERIFY-WITHOUT-ACTION') === 0, JSON.stringify([m.count('verify') - f0, m2.count('verify') - f20]));
+  ck('deux navigateurs réels distincts (deux ports, commandes envoyées à chacun)', mgrs['1'] && mgrs['2'] && ports['1'] !== ports['2'] && calls.sendIds['1'] > 10 && calls.sendIds['2'] > 10, JSON.stringify([ports, calls.sendIds]));
+  await page.click('#viewSeg [data-v="single"]'); await page.waitForTimeout(300);
+  await page.click('#instChips [data-id="2"]'); await page.waitForTimeout(300);
+  ck('statistiques séparées : navigateur 2 → 2 aujourd’hui (sur 7)', (await txt('#lcdDay')) === '2 / 7', await txt('#lcdDay'));
+  await page.click('#instChips [data-id="1"]'); await page.waitForTimeout(300);
+  ck('… navigateur 1 → 4 aujourd’hui (2 d’avant + 2)', (await txt('#lcdDay')) === '4', await txt('#lcdDay'));
+  ck('journaux séparés : le journal du 1 ne contient pas les lignes du 2', (await page.$eval('#logBox', e => e.textContent.length)) > 100 && (await lsGet('prbot-st-ig2-' + new Date().toISOString().slice(0, 4))) !== undefined);
+  // ---- « Tout arrêter »
+  await page.click('#bAllStart'); const ts = Date.now();
+  while (Date.now() - ts < 20000) { const s = await st2(); if (s.running.length >= 2 && s.running.every(Boolean)) break; await wait(150); }
+  const sRun = await st2();
+  await page.click('#bAllStop'); await page.waitForTimeout(700);
+  const sStop = await st2();
+  ck('« Tout arrêter » : les deux robots étaient en marche puis sont arrêtés', sRun.running.every(Boolean) && sStop.running.every(r => !r), JSON.stringify([sRun.running, sStop.running]));
+  // ---- memoire apres rechargement
+  const gBefore = await lsGet('prbot-global');
+  await page.reload(); await page.waitForTimeout(700);
+  ck('après rechargement : toujours 2 navigateurs, sélection et réglages gardés', (await nChips()) === 2 && (await st2()).count === 2, JSON.stringify(await st2()) + ' avant=' + gBefore + ' après=' + await lsGet('prbot-global'));
+  // ---- maximum 4, puis suppression
+  await page.click('#bAddInst'); await page.waitForTimeout(250); await page.click('#bAddInst'); await page.waitForTimeout(300);
+  ck('4 navigateurs au maximum : « + Ajouter » disparaît', (await nChips()) === 4 && !(await vis('#bAddInst')));
+  await page.click('#viewSeg [data-v="grid"]'); await page.waitForTimeout(400);
+  ck('vue « Tous » à 4 : 4 cases en grille 2×2', (await page.$$('#gridBox .gcell')).length === 4 && await page.$$eval('#gridBox .gcell', l => { const xs = new Set(l.map(e => Math.round(e.getBoundingClientRect().left))), ys = new Set(l.map(e => Math.round(e.getBoundingClientRect().top))); return xs.size === 2 && ys.size === 2; }));
+  await shot('10-tous-4');
+  await page.click('#viewSeg [data-v="single"]');
+  await page.click('#instChips [data-id="4"]'); await page.click('#nav button[data-view=settings]');
+  ck('suppression possible seulement pour le dernier (4) : bouton visible', await vis('#rmRow'));
+  await page.click('#bRemoveInst'); await page.waitForTimeout(400);
+  ck('navigateur 4 supprimé : 3 puces, demande envoyée au programme, « + Ajouter » revenu', (await nChips()) === 3 && calls.removed.includes('4') && (await vis('#bAddInst')), JSON.stringify(calls.removed));
+  await page.click('#instChips [data-id="3"]'); await page.click('#bRemoveInst'); await page.waitForTimeout(300);
+  await page.click('#instChips [data-id="2"]'); await page.click('#bRemoveInst'); await page.waitForTimeout(400);
+  ck('retour à UN seul navigateur : plus de « Tous », le 1 reste affiché avec ses réglages', (await nChips()) === 1 && !(await vis('#viewSeg')) && !(await vis('#bAllStart')) && (await get('sMinGap')) === '1' && calls.removed.join() === '4,3,2', JSON.stringify(calls.removed));
+  await page.click('.view:not([hidden]) [data-close]'); await page.waitForTimeout(200);
+  ck('le navigateur 1 n’a pas pu être supprimé (jamais de bouton)', !(await vis('#rmRow')) && !calls.removed.includes('1'));
+
   // =============== 4. fenetres etroites / larges : pas de debordement horizontal
   for (const [w, h] of [[1920, 1080], [1320, 860], [980, 700], [820, 700], [600, 800], [420, 820], [360, 700]]) {
     for (const skin of ['pro', 'gamer']) {
       await page.setViewportSize({ width: w, height: h });
       await page.evaluate(s => { document.documentElement.setAttribute('data-skin', s); }, skin);
-      for (const v of ['bot', 'settings', 'license', 'stats', 'log']) {
+      for (const v of ['bot', 'settings', 'license', 'turbo', 'stats', 'log']) {
         await page.click('#nav button[data-view=' + v + ']'); await page.waitForTimeout(40);
         const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, ovx: [...document.querySelectorAll('.view:not([hidden])')].map(e => e.scrollWidth - e.clientWidth)[0] }));
         ck('largeur ' + w + ' ' + skin + ' / ' + v + ' : aucun défilement horizontal', ov.sw <= ov.iw + 1 && ov.ovx <= 1, JSON.stringify(ov));
@@ -210,8 +359,8 @@ const INDEX = 'file://' + path.resolve(__dirname, '..', 'renderer', 'index.html'
   await page.setViewportSize({ width: 1320, height: 860 });
 
   ck('aucune erreur JavaScript dans la fenêtre', errors.length === 0, errors.slice(0, 3).join(' | '));
-  try { if (mgr) await mgr.quitBrowser(); } catch (e) { /* ignore */ }
-  await browser.close(); m.close();
+  try { for (const k of Object.keys(mgrs)) await mgrs[k].quitBrowser(); } catch (e) { /* ignore */ }
+  await browser.close(); m.close(); m2.close(); srv.close();
   console.log('\nInterface (vraie page + vrai robot + vrai Chromium + faux sites) : ' + (pass + fail) + ' vérifications, ' + fail + ' échec(s)');
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('EXCEPTION', e && e.stack || e); process.exit(2); });

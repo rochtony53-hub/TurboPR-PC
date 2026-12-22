@@ -17,7 +17,9 @@
     testMode: false,         // mode test : verifie, n'envoie rien
     netIg: true,             // reseau Instagram (seul gere sur PC)
     kindFollow: true, kindLike: true,
-    mode: 'chrome',          // 'chrome' (navigateur reel, conseille) | 'integrated' (webview, secours)
+    mode: 'embedded',        // 'embedded' (navigateur INTEGRE, defaut) | 'chrome' (Chrome / Edge / Brave reel, au choix)
+    browser: 'auto',         // mode 'chrome' : 'auto' | 'chrome' | 'edge' | 'brave' | 'custom' (chemin dans browserPath)
+    rev: 3,                  // version du format : 3 = navigateur integre par defaut (reglages d'avant : une fois, retour a « integre »)
     port: 9223,              // port de debogage local (127.0.0.1)
     browserPath: '',         // chemin d'un autre navigateur (vide = Chrome / Edge / Brave auto)
     skin: 'pro',             // 'pro' | 'gamer'
@@ -50,7 +52,9 @@
     r.cursor = bool(o.cursor, D.cursor); r.preview = bool(o.preview, D.preview); r.notif = bool(o.notif, D.notif);
     r.testMode = bool(o.testMode, D.testMode); r.netIg = bool(o.netIg, D.netIg);
     r.kindFollow = bool(o.kindFollow, D.kindFollow); r.kindLike = bool(o.kindLike, D.kindLike);
-    r.mode = o.mode === 'integrated' ? 'integrated' : 'chrome';
+    r.mode = o.mode === 'chrome' ? 'chrome' : 'embedded';
+    r.browser = ['auto', 'chrome', 'edge', 'brave', 'custom'].indexOf(o.browser) >= 0 ? o.browser : 'auto';
+    r.rev = 3;
     r.port = clamp(int(o.port, D.port), 1024, 65535);
     r.browserPath = typeof o.browserPath === 'string' ? o.browserPath.replace(/[\r\n"]/g, '').trim().slice(0, 400) : '';
     r.skin = o.skin === 'gamer' ? 'gamer' : 'pro';
@@ -77,6 +81,7 @@
     if (this.v) return this.v;
     var raw = {};
     try { raw = JSON.parse(this.st.getItem(this.key) || '{}') || {}; } catch (e) { raw = {}; }
+    if ((parseInt(raw.rev, 10) || 0) < 3) raw.mode = 'embedded';              // anciens reglages : le navigateur integre devient le choix par defaut (modifiable)
     this.v = normalize(raw);
     return this.v;
   };
@@ -93,10 +98,11 @@
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function dayKey(d) { return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()); }
 
-  function Stats(storage, nowFn) {
-    this.st = storage; this.now = nowFn || function () { return Date.now(); };
+  /** prefix : un prefixe par navigateur (le 1er garde « prbot-st-ig- » : les statistiques existantes sont conservees). */
+  function Stats(storage, nowFn, prefix) {
+    this.st = storage; this.now = nowFn || function () { return Date.now(); }; this.prefix = prefix || 'prbot-st-ig-';
   }
-  Stats.prototype.k = function (key) { return 'prbot-st-ig-' + key; };
+  Stats.prototype.k = function (key) { return this.prefix + key; };
   Stats.prototype.get = function (key) {
     var a = [0, 0, 0, 0, 0, 0], raw = '';
     try { raw = this.st.getItem(this.k(key)) || ''; } catch (e) { raw = ''; }
@@ -119,7 +125,7 @@
   /** On garde 60 jours au maximum. */
   Stats.prototype.prune = function () {
     var keys = [], i, k;
-    try { for (i = 0; i < this.st.length; i++) { k = this.st.key(i); if (k && k.indexOf('prbot-st-ig-') === 0) keys.push(k); } } catch (e) { return; }
+    try { for (i = 0; i < this.st.length; i++) { k = this.st.key(i); if (k && k.indexOf(this.prefix) === 0) keys.push(k); } } catch (e) { return; }
     if (keys.length <= 60) return;
     keys.sort();
     for (i = 0; i < keys.length - 60; i++) { try { this.st.removeItem(keys[i]); } catch (e) { /* ignore */ } }

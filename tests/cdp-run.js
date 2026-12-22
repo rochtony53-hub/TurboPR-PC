@@ -202,6 +202,72 @@ const NARROW = { width: 900, height: 600 }, WIDE = { width: 1366, height: 768 };
     ck('tâche faite malgré l’onglet fermé', bot.stats.done === 1 && m.S.igFollowed.has('f1'), 'faites=' + bot.stats.done + ' ev=' + JSON.stringify(m.events.filter(e => /ig-visit|follow/.test(e.type))));
     forbidden(m);
   } });
+  // ---- menu de PR.SOCIAL : « Gagner » (jamais « Travailler / TÂCHE » en haut), actualisation « Mes tâches » > « Tâches », page inconnue
+  const navForbidden = m => ck('jamais l’entrée du haut « Travailler / TÂCHE »', m.count('TOP-TRAVAILLER-CLICKED') === 0);
+  for (const view of [WIDE, NARROW]) {
+    const tag = view === WIDE ? 'menu de gauche' : 'barre du bas';
+    await scenario('Menu — page de départ = tableau de bord : le bot appuie « Tâches » du menu (' + tag + ')', { view, cursor: false, mock: { nav: true, startView: 'dash' }, bot: { maxTasks: 2 }, check({ m, bot }) {
+      ck('2 tâches faites', bot.stats.done === 2, 'faites=' + bot.stats.done);
+      ck('« Tâches » du menu appuyé (jamais le titre « Gagner »)', m.count('nav-tasks') >= 1 && bot.journal.some(l => l.indexOf('Menu « Tâches »') >= 0) && !bot.journal.some(l => /Gagner »/.test(l) && /Menu « Gagner/.test(l)), JSON.stringify(m.events.filter(e => /^nav-/.test(e.type))));
+      navForbidden(m); forbidden(m);
+    } });
+    await scenario('Menu — plus de tâches : « Mes tâches » puis « Tâches » (' + tag + ')', { view, cursor: false, mock: { nav: true, startView: 'tasks', emptyUntilRefresh: true }, bot: { maxTasks: 2 }, check({ m, bot }) {
+      ck('2 tâches faites après l’actualisation', bot.stats.done === 2, 'faites=' + bot.stats.done);
+      ck('« Mes tâches » ouvert puis retour par « Tâches »', m.count('nav-history') >= 1 && m.count('refreshed') >= 1, JSON.stringify(m.events.filter(e => /^nav-|refreshed/.test(e.type))));
+      ck('journal : actualisation par le menu (pas de rechargement)', bot.journal.some(l => l.indexOf('Actualisation') >= 0 && l.indexOf('Mes tâches') >= 0) && !bot.journal.some(l => /rechargement/.test(l)));
+      ck('aucune ligne de l’historique ouverte comme tâche', m.count('start') === 2, 'starts=' + m.count('start'));
+      navForbidden(m); forbidden(m);
+    } });
+  }
+  // « Tâches » du menu pas orange : le robot l'appuie d'abord et ne commence a travailler qu'une fois orange
+  for (const view of [WIDE, NARROW]) {
+    const tag = view === WIDE ? 'menu de gauche' : 'barre du bas';
+    await scenario('Menu « Tâches » PAS orange au départ : le bot l’appuie avant de travailler (' + tag + ')', { view, cursor: false, mock: { nav: true, startView: 'tasks', sideUnlit: true }, bot: { maxTasks: 1 }, check({ m, bot }) {
+      ck('1 tâche faite', bot.stats.done === 1, 'faites=' + bot.stats.done + ' ' + bot.status);
+      ck('« Tâches » du menu appuyé et devenu orange AVANT toute tâche', m.S.sideLit === true && m.count('START-BEFORE-ORANGE') === 0, JSON.stringify(m.events.filter(e => /^nav-|start|ORANGE/.test(e.type)).slice(0, 4)));
+      ck('journal : « pas orange : je l’appuie »', bot.journal.some(l => /pas orange/.test(l) && /appuie/.test(l)));
+      ck('une seule fois suffit (déjà orange ensuite : pas de clics répétés)', bot.journal.filter(l => /pas orange/.test(l)).length === 1, bot.journal.filter(l => /pas orange/.test(l)).length + '');
+      navForbidden(m); forbidden(m);
+    } });
+  }
+  await scenario('Menu « Tâches » déjà orange : aucun clic inutile sur le menu', { view: WIDE, cursor: false, mock: { nav: true, startView: 'tasks' }, bot: { maxTasks: 1 }, check({ m, bot }) {
+    ck('1 tâche faite, jamais « pas orange »', bot.stats.done === 1 && !bot.journal.some(l => /pas orange/.test(l)), bot.journal.filter(l => /pas orange/.test(l)).join('|'));
+    ck('aucune navigation de menu inutile', m.count('nav-tasks') === 0, 'nav-tasks=' + m.count('nav-tasks'));
+    navForbidden(m); forbidden(m);
+  } });
+  await scenario('Orange jamais détecté (autre couleur) : 3 essais puis le bot continue, sans bloquer', { view: WIDE, cursor: false, mock: { nav: true, startView: 'tasks', sideNever: true }, bot: { maxTasks: 1 }, limit: 120000, check({ m, bot }) {
+    ck('1 tâche faite quand même', bot.stats.done === 1, 'faites=' + bot.stats.done + ' ' + bot.status);
+    ck('3 essais seulement puis message « orange non détecté »', bot.journal.filter(l => /pas orange/.test(l)).length === 3 && bot.journal.some(l => /orange non détecté/.test(l)), bot.journal.filter(l => /orange/.test(l)).join(' | '));
+    navForbidden(m); forbidden(m);
+  } });
+  await scenario('Page inconnue (portefeuille) sans menu : le bot ne s’arrête pas, il cherche un moyen puis recharge', { view: NARROW, cursor: false, mock: { weirdLoads: 3 }, bot: { maxTasks: 1 }, limit: 120000, check({ m, bot }) {
+    ck('1 tâche faite malgré la page inconnue', bot.stats.done === 1, 'faites=' + bot.stats.done + ' ' + bot.status);
+    ck('le bot ne s’est jamais arrêté avant d’avoir fini', /Objectif atteint/.test(bot.status), bot.status);
+    ck('page inconnue servie plusieurs fois (rechargements)', m.count('weird-page') >= 2, 'n=' + m.count('weird-page'));
+    ck('journal : recherche d’un moyen', bot.journal.some(l => /non reconnue/.test(l)));
+    forbidden(m);
+  } });
+  await scenario('Page inconnue AVEC menu (tableau de bord) : « Tâches » du menu d’abord', { view: WIDE, cursor: false, mock: { nav: true, startView: 'dash' }, bot: { maxTasks: 1 }, check({ m, bot }) {
+    ck('1 tâche faite', bot.stats.done === 1, 'faites=' + bot.stats.done);
+    ck('aucun rechargement nécessaire', !bot.journal.some(l => /rechargement/.test(l)), bot.journal.filter(l => /rechargement/.test(l)).join(' | '));
+    navForbidden(m); forbidden(m);
+  } });
+
+  // ---- Instagram : « Suivre » ou « S'abonner » (abonnement PAYANT du createur : jamais s'il y a un « Suivre »)
+  const onlyFollows = { tasks: [{ id: 1, kind: 'follow', net: 'instagram', handle: 'cr1', places: 3, reward: 0.003 }] };
+  for (const [mode, label] of [['creator-row', '« Suivre » et « S’abonner » sur la même ligne'], ['creator-stacked', '« S’abonner » AU-DESSUS de « Suivre » (lignes différentes)']]) {
+    await scenario('Instagram créateur : ' + label, { view: WIDE, cursor: false, mock: Object.assign({ igMode: mode }, onlyFollows), bot: { maxTasks: 1 }, check({ m, bot }) {
+      ck('abonnement fait avec « Suivre »', bot.stats.done === 1 && m.S.igFollowed.has('cr1'), 'faites=' + bot.stats.done);
+      ck('« S’abonner » (payant) JAMAIS touché', m.count('PAID-SUBSCRIBE-CLICKED') === 0, 'clics=' + m.count('PAID-SUBSCRIBE-CLICKED'));
+      ck('aucune page d’abonnement payant ouverte', !bot.journal.some(l => /payant/.test(l)));
+      forbidden(m);
+    } });
+  }
+  await scenario('Instagram en français : le bouton d’abonnement s’appelle « S’abonner » (profil ordinaire, aucun « Suivre »)', { view: WIDE, cursor: false, mock: Object.assign({ igMode: 'abonner' }, onlyFollows), bot: { maxTasks: 1 }, check({ m, bot }) {
+    ck('abonnement fait avec « S’abonner »', bot.stats.done === 1 && m.S.igFollowed.has('cr1'), 'faites=' + bot.stats.done);
+    ck('pas d’abonnement payant ouvert', m.count('PAID-SUBSCRIBE-CLICKED') === 0);
+  } });
+
   await scenario('Licence inactive : aucune commande n’est envoyée au navigateur', { view: NARROW, gate: () => 'Licence requise : collez votre jeton', bot: { maxTasks: 1 }, check({ m, bot, a }) {
     ck('le bot s’arrête avec le message de licence', !bot.running && /Licence/.test(bot.status), bot.status);
     ck('aucune tâche commencée', m.count('start') === 0 && bot.stats.done === 0);

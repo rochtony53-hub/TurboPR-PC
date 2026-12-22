@@ -62,7 +62,19 @@
     return t === 'approuvées' || t === 'refusées' || t.startsWith('gagné :') || t.startsWith('gagné:') || t === '7 derniers jours' ||
       t === '30 derniers jours' || t === 'payée' || t === 'rejetée' || t === 'toutes les tâches' || t === 'depuis le début';
   }
-  function isTasksTab(t) { return t === 'tâches' || t === 'taches'; }
+  function isTasksTab(t) { return /^t[aâ]ches(\s+\d+\+?)?$/.test(t); }
+  /** « Gagner » = simple TITRE de section du menu lateral (pas un bouton) : le bouton est « Tâches » juste en dessous. Le robot n'utilise JAMAIS l'entree du haut « Travailler / TÂCHE ». */
+  function isGagnerNav(t) { return t.length <= 16 && /^gagner(\s|$)/.test(t); }
+  /** « Mes tâches » du menu (en bas, sous la mention « premium ») : ouvre l'historique ; sert a actualiser la liste. Pas « Ouvrir « Mes tâches » » (fenetre de tache). */
+  function isMesTachesNav(t) { return t.length <= 40 && (t.indexOf('mes tâches') >= 0 || t.indexOf('mes taches') >= 0) && !t.startsWith('ouvrir') && !isWorkTop(t); }
+  /** Entree du haut « Travailler » / « TÂCHE » : JAMAIS touchee. */
+  function isWorkTop(t) { return /^travailler(\s|$)/.test(t); }
+  /** Page « Mes tâches » (historique) : au moins deux reperes de l'historique a l'ecran. */
+  function historyScore(texts) {
+    var seen = Object.create(null), n = 0;
+    for (var i = 0; i < texts.length; i++) { var t = texts[i]; if (isHistoryMarker(t) && !seen[t]) { seen[t] = 1; n++; } }
+    return n;
+  }
   function isLinkText(t) { return t.length <= 80 && (t.includes('instagram.com/') || t.includes('tiktok.com/')); }
 
   /** 1 = abonnement, 2 = like, 3 = commentaire, 0 = inconnu (texte d'une carte de la fenetre). */
@@ -186,7 +198,7 @@
   return {
     igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
     isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
-    isHistoryMarker, isTasksTab, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker,
+    isHistoryMarker, isTasksTab, isGagnerNav, isMesTachesNav, isWorkTop, historyScore, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker,
     isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage
   };
 });

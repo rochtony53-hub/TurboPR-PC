@@ -11,30 +11,36 @@ async function call(ch, ...args) {
 const on = (ch, cb) => { const f = (_e, ...a) => cb(...a); ipcRenderer.on(ch, f); return () => ipcRenderer.removeListener(ch, f); };
 
 contextBridge.exposeInMainWorld('prbot', {
-  // mode integre : adresses des nouvelles fenetres demandees par un <webview>
-  onOpenUrl: cb => on('open-url', cb),
   readClipboard: () => call('clipboard:read'),
   writeClipboard: t => call('clipboard:write', t),
 
+  // chaque navigateur (1 a 4) a son identifiant « id » : premier argument de tous les appels
   chrome: {
     open: cfg => call('chrome:open', cfg),
     attach: cfg => call('chrome:attach', cfg),
     status: cfg => call('chrome:status', cfg),
-    disconnect: () => call('chrome:disconnect'),
-    quit: () => call('chrome:quit'),
-    screenshot: (tab, quality) => call('chrome:screenshot', tab, quality),
+    disconnect: id => call('chrome:disconnect', id),
+    quit: id => call('chrome:quit', id),
+    remove: id => call('chrome:remove', id),
+    screenshot: (id, tab, quality) => call('chrome:screenshot', id, tab, quality),
     onLog: cb => on('chrome:log', cb),
     onDisconnected: cb => on('chrome:disconnected', cb),
-    // contrat « io » attendu par core/chrome-adapter.js
+    // contrat « io » attendu par core/chrome-adapter.js (la fenetre le lie a un id : voir ioFor dans renderer/app.js)
     io: {
-      send: (tab, method, params, timeoutMs) => call('chrome:send', tab, method, params, timeoutMs),
-      probe: tab => call('chrome:probe', tab),
-      activate: tab => call('chrome:activate', tab),
-      takeNewWindows: () => call('chrome:takeNewWindows'),
-      setCapture: on_ => call('chrome:setCapture', !!on_),
-      tabUrl: tab => call('chrome:tabUrl', tab),
+      send: (id, tab, method, params, timeoutMs) => call('chrome:send', id, tab, method, params, timeoutMs),
+      probe: (id, tab) => call('chrome:probe', id, tab),
+      activate: (id, tab) => call('chrome:activate', id, tab),
+      takeNewWindows: id => call('chrome:takeNewWindows', id),
+      setCapture: (id, on_) => call('chrome:setCapture', id, !!on_),
+      tabUrl: (id, tab) => call('chrome:tabUrl', id, tab),
       readClipboard: () => call('clipboard:read')
     }
+  },
+  // navigateur integre : place de la scene dans la fenetre (pixels) ; precedent / suivant / recharger ; etat des adresses
+  embed: {
+    layout: (id, rect, show) => call('embed:layout', id, rect, !!show),
+    nav: (id, tab, action) => call('embed:nav', id, tab, action),
+    onState: cb => on('embed:state', cb)
   },
   license: {
     info: () => call('license:info'),

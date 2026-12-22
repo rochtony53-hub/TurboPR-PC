@@ -1,13 +1,23 @@
 /* TurboPR PC : processus principal Electron.
- *  - Mode « Chrome » (conseille) : le bot pilote le VRAI Chrome / Edge par DevTools (core/cdp.js tourne ici, pas dans la fenetre).
- *  - Mode « integre » (secours) : deux <webview> dans la fenetre (Cloudflare peut les bloquer).
- *  - Licence par jeton (identique a l'APK), liens WhatsApp / Telegram construits ICI a partir de constantes (jamais depuis la fenetre). */
+ *  - Navigateur INTEGRE (par defaut) : le vrai Chromium d'Electron, dans la fenetre (core/embedded.js : deux WebContentsView pilotees par le debogueur).
+ *  - Chrome / Edge / Brave reels (au choix) : le bot pilote le navigateur de l'ordinateur par DevTools (core/cdp.js).
+ *  Dans les deux cas le « cerveau » (core/bot.js) est identique et passe par les memes canaux IPC « chrome:* ».
+ *  - Jeton (identique a l'APK), liens WhatsApp / Telegram construits ICI a partir de constantes (jamais depuis la fenetre). */
 'use strict';
-const { app, BrowserWindow, ipcMain, clipboard, session, shell, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, session, shell, Notification, WebContentsView } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { ChromeManager } = require('./core/cdp.js');
+const { EmbeddedManager } = require('./core/embedded.js');
 const { LicenseManager } = require('./core/license.js');
+
+// pages qui continuent de se dessiner et de tourner meme si la fenetre est recouverte (le robot travaille pendant que vous faites autre chose)
+try {
+  if (app.commandLine && app.commandLine.appendSwitch) {
+    app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+    ['disable-renderer-backgrounding', 'disable-background-timer-throttling', 'disable-backgrounding-occluded-windows'].forEach(f => app.commandLine.appendSwitch(f));
+  }
+} catch (e) { /* ignore */ }
 
 // ---- constantes (les memes contacts que l'APK)
 const PR_URL = 'https://pr.social/tasks';
@@ -15,11 +25,12 @@ const IG_URL = 'https://www.instagram.com/';
 const WA_NUMBER = '261322064574';
 const TG_USER = 'afreebotelegram';
 const PRODUCT = 'TurboPR';
-const PARTS = ['persist:prsocial', 'persist:instagram'];
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + (process.versions.chrome || '130.0.0.0') + ' Safari/537.36';
-const ALLOWED = /^(https:\/\/([a-z0-9-]+\.)*(pr\.social|instagram\.com)(\/|$)|https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)|about:blank)/i;
+const IDS = ['1', '2', '3', '4'];                                   // jusqu'a 4 navigateurs, chacun avec SON PR.SOCIAL, SON Instagram, SON robot, SES reglages (un seul jeton)
+const partsOf = id => id === '1' ? { pr: 'persist:prsocial', ig: 'persist:instagram' } : { pr: 'persist:prsocial-' + id, ig: 'persist:instagram-' + id };   // le 1er garde ses connexions d'avant
+const profileOf = id => path.join(userDir(), id === '1' ? 'chrome-profile' : 'chrome-profile-' + id);
 
-let win = null, mgr = null, mgrKey = '';
+let win = null;
+const mgrs = {}, mgrKeys = {}, pendingLayouts = {};
 const userDir = () => app.getPath('userData');
 const lic = new LicenseManager({ dir: userDir(), pubkeyFile: path.join(__dirname, 'assets', 'license_pubkey.txt') });
 
@@ -27,31 +38,18 @@ const lic = new LicenseManager({ dir: userDir(), pubkeyFile: path.join(__dirname
 function createWindow() {
   const icon = path.join(__dirname, 'build', 'icon.png');
   win = new BrowserWindow({
-    width: 1320, height: 860, minWidth: 380, minHeight: 520, title: 'TurboPR PC', backgroundColor: '#0b0d12', autoHideMenuBar: true,
+    width: 1320, height: 860, minWidth: 380, minHeight: 520, title: 'TurboPR PC', backgroundColor: '#0a0a0f', autoHideMenuBar: true,
     icon: fs.existsSync(icon) ? icon : undefined,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), webviewTag: true, contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // la fenetre elle-meme ne quitte jamais l'interface (liens, glisser-deposer d'une adresse...) ; rien ne s'ouvre ailleurs
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  // les <webview> (mode integre) : pas de preload / node, uniquement PR.SOCIAL et Instagram (ou un faux site local pour les essais)
-  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    delete webPreferences.preload; delete webPreferences.preloadURL;
-    webPreferences.nodeIntegration = false; webPreferences.contextIsolation = true; webPreferences.sandbox = true;
-    if (!ALLOWED.test(params.src || 'about:blank')) event.preventDefault();
-  });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { for (const id of IDS) { const m = mgrs[id]; if (m && m.destroy) { try { m.destroy(); } catch (e) { /* ignore */ } } } win = null; });
 }
 const toRenderer = (ch, ...a) => { try { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); } catch (e) { /* fenetre fermee */ } };
-
-// toute ouverture de nouvelle fenetre dans un webview : REFUSEE, l'adresse est envoyee au bot
-app.on('web-contents-created', (_e, contents) => {
-  if (contents.getType() === 'webview') {
-    contents.setWindowOpenHandler(({ url }) => { toRenderer('open-url', url); return { action: 'deny' }; });
-  }
-});
 
 // ---- IPC : chaque reponse est { ok:true, v } ou { ok:false, e } (le message d'erreur arrive propre dans la fenetre)
 function h(channel, fn) {
@@ -61,43 +59,81 @@ function h(channel, fn) {
   });
 }
 
-// ---- navigateur (mode Chrome)
+// ---- navigateur : integre (defaut) ou Chrome / Edge / Brave reel
+const BROWSERS = ['chrome', 'edge', 'brave'];
 function cfgOf(c) {
   c = c || {};
   const port = Math.max(1024, Math.min(65535, parseInt(c.port, 10) || 9223));
   let custom = typeof c.browserPath === 'string' ? c.browserPath.replace(/[\r\n"]/g, '').trim() : '';
   if (custom && (!path.isAbsolute(custom) || (process.platform === 'win32' && !/\.exe$/i.test(custom)))) custom = '';       // un chemin absolu (.exe sous Windows) seulement
-  return { port, custom };
+  const browser = c.browser === 'custom' || BROWSERS.indexOf(c.browser) >= 0 ? c.browser : 'auto';
+  if (browser !== 'custom' && c.browser !== undefined) custom = '';                                                        // un chemin n'est utilise que pour « Autre navigateur »
+  const prefer = BROWSERS.indexOf(browser) >= 0 ? browser : '';
+  return { port, custom, prefer, mode: c.mode === 'chrome' ? 'chrome' : 'embedded' };
 }
+const idOf = v => { const id = String(v === undefined || v === null ? '1' : v); if (IDS.indexOf(id) < 0) throw new Error('navigateur inconnu'); return id; };
 function manager(c) {
-  const cfg = cfgOf(c), key = cfg.port + '|' + cfg.custom;
-  if (!mgr || (key !== mgrKey && !mgr.isConnected())) {
+  const id = idOf(c && c.id), cfg = cfgOf(c), emb = cfg.mode === 'embedded';
+  const key = cfg.mode + '|' + (emb ? '' : cfg.port + '|' + cfg.custom + '|' + cfg.prefer);
+  let mgr = mgrs[id];
+  const wrong = mgr && (mgr instanceof EmbeddedManager) !== emb;                       // le choix « intégré / Chrome » a change
+  if (wrong) { try { mgr.disconnect(); if (mgr.destroy) mgr.destroy(); } catch (e) { /* ignore */ } mgr = mgrs[id] = null; }
+  if (!mgr || (key !== mgrKeys[id] && !mgr.isConnected())) {
     if (mgr) mgr.disconnect();
-    mgrKey = key;
-    mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, profileDir: path.join(userDir(), 'chrome-profile'), prUrl: PR_URL, igUrl: IG_URL,
-      log: m => toRenderer('chrome:log', m), gate: () => lic.gateMessage() });
-    mgr.on('disconnected', () => toRenderer('chrome:disconnected'));
+    mgrKeys[id] = key;
+    const log = m => toRenderer('chrome:log', id, m), gate = () => lic.gateMessage();
+    if (emb) {
+      mgr = new EmbeddedManager({ electron: { WebContentsView, session }, getWindow: () => win, prUrl: PR_URL, igUrl: IG_URL, parts: partsOf(id),
+        log, gate, version: process.versions.chrome || '' });
+      mgr.on('state', s => toRenderer('embed:state', id, s));
+      const pl = pendingLayouts[id]; if (pl) mgr.layout(pl.rect, pl.show);
+    } else {
+      mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, prefer: cfg.prefer, profileDir: profileOf(id), prUrl: PR_URL, igUrl: IG_URL, log, gate });
+    }
+    mgr.on('disconnected', () => toRenderer('chrome:disconnected', id));
+    mgrs[id] = mgr;
   }
   return mgr;
 }
-const need = () => { if (!mgr) throw new Error('Chrome n’est pas connecté : cliquez sur « Ouvrir Chrome »'); return mgr; };
+const need = id => { const m = mgrs[idOf(id)]; if (!m) throw new Error('Le navigateur n’est pas connecté : cliquez sur « Ouvrir le navigateur »'); return m; };
+const tabOf = t => (t === 'ig' ? 'ig' : 'pr');
 
-h('chrome:open', async c => { const m = manager(c); await m.launch(); return m.attach(); });          // ouvre (ou reutilise) Chrome puis s'y connecte
+h('chrome:open', async c => { const m = manager(c); await m.launch(); return m.attach(); });          // ouvre (ou reutilise) le navigateur puis s'y connecte
 h('chrome:attach', async c => manager(c).attach());
 h('chrome:status', async c => { const m = manager(c); return { alive: await m.alive(), ...m.status() }; });
-h('chrome:send', async (tab, method, params, timeoutMs) => {
+h('chrome:send', async (id, tab, method, params, timeoutMs) => {
   if (tab !== 'pr' && tab !== 'ig') throw new Error('onglet inconnu');
   if (typeof method !== 'string' || !/^[A-Z][A-Za-z]+\.[a-zA-Z]+$/.test(method)) throw new Error('commande refusée');
-  return need().send(tab, method, params || {}, timeoutMs);
+  return need(id).send(tab, method, params || {}, timeoutMs);
 });
-h('chrome:probe', async tab => need().probe(tab === 'ig' ? 'ig' : 'pr'));
-h('chrome:activate', async tab => need().activate(tab === 'ig' ? 'ig' : 'pr'));
-h('chrome:takeNewWindows', async () => need().takeNewWindows());
-h('chrome:setCapture', async on => { if (mgr) mgr.setCapture(!!on); return true; });
-h('chrome:tabUrl', async tab => (mgr ? mgr.tabUrl(tab === 'ig' ? 'ig' : 'pr') : ''));
-h('chrome:screenshot', async (tab, q) => need().screenshot(tab === 'ig' ? 'ig' : 'pr', Math.max(20, Math.min(90, parseInt(q, 10) || 40))));
-h('chrome:disconnect', async () => { if (mgr) mgr.disconnect(); return true; });
-h('chrome:quit', async () => { if (mgr) await mgr.quitBrowser(); return true; });
+h('chrome:probe', async (id, tab) => need(id).probe(tabOf(tab)));
+h('chrome:activate', async (id, tab) => need(id).activate(tabOf(tab)));
+h('chrome:takeNewWindows', async id => need(id).takeNewWindows());
+h('chrome:setCapture', async (id, on) => { const m = mgrs[idOf(id)]; if (m) m.setCapture(!!on); return true; });
+h('chrome:tabUrl', async (id, tab) => { const m = mgrs[idOf(id)]; return m ? m.tabUrl(tabOf(tab)) : ''; });
+h('chrome:screenshot', async (id, tab, q) => need(id).screenshot(tabOf(tab), Math.max(20, Math.min(90, parseInt(q, 10) || 40))));
+h('chrome:disconnect', async id => { const m = mgrs[idOf(id)]; if (m) m.disconnect(); return true; });
+h('chrome:quit', async id => { const m = mgrs[idOf(id)]; if (m) await m.quitBrowser(); return true; });
+h('chrome:remove', async id => {                       // « Supprimer ce navigateur » : ferme tout et oublie le gestionnaire (les connexions restent dans leur profil)
+  id = idOf(id); const m = mgrs[id];
+  if (m) { try { m.disconnect(); if (m.destroy) m.destroy(); } catch (e) { /* ignore */ } }
+  delete mgrs[id]; delete mgrKeys[id]; delete pendingLayouts[id]; return true;
+});
+
+// ---- navigateur integre : place de la scene dans la fenetre, boutons precedent / suivant / recharger
+const num = v => (typeof v === 'number' && isFinite(v) ? v : 0);
+h('embed:layout', async (id, rect, show) => {
+  id = idOf(id);
+  const r = rect && typeof rect === 'object' ? { x: num(rect.x), y: num(rect.y), width: num(rect.width), height: num(rect.height) } : null;
+  const good = !!(r && r.width > 0 && r.height > 0);
+  pendingLayouts[id] = { rect: good ? r : null, show: !!show && good };
+  const m = mgrs[id]; if (m && m.layout) m.layout(pendingLayouts[id].rect, pendingLayouts[id].show);
+  return true;
+});
+h('embed:nav', async (id, tab, action) => {
+  const m = need(id); if (!m.nav) throw new Error('Le navigateur intégré n’est pas utilisé');
+  return m.nav(tabOf(tab), String(action || ''));
+});
 
 // ---- licence
 h('license:info', async () => lic.info());
@@ -130,18 +166,17 @@ function start() {
   if (app.requestSingleInstanceLock && !app.requestSingleInstanceLock()) { app.quit(); return; }       // une seule fenetre : la 2e relance ramene la 1re devant
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
-    for (const p of PARTS) {
+    for (const id of IDS) for (const p of [partsOf(id).pr, partsOf(id).ig]) {
       const ses = session.fromPartition(p);
-      ses.setUserAgent(UA);
       ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));      // camera, micro, notifications, localisation : refuses
     }
     createWindow();
     lic.sync().catch(() => {});
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
-  // Chrome reste ouvert quand on quitte l'appli (le profil et les connexions sont conserves)
-  app.on('window-all-closed', () => { if (mgr) mgr.disconnect(); if (process.platform !== 'darwin') app.quit(); });
+  // Chrome reste ouvert quand on quitte l'appli (le profil et les connexions sont conserves) ; le navigateur integre se ferme avec la fenetre
+  app.on('window-all-closed', () => { for (const id of IDS) if (mgrs[id]) mgrs[id].disconnect(); if (process.platform !== 'darwin') app.quit(); });
 }
 start();
 
-module.exports = { PR_URL, IG_URL, WA_NUMBER, TG_USER, ALLOWED, cfgOf, requestMessage };
+module.exports = { PR_URL, IG_URL, WA_NUMBER, TG_USER, IDS, partsOf, cfgOf, requestMessage };

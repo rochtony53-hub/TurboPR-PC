@@ -121,8 +121,23 @@
       var pv = near.filter(function (i) { return cx(i) < cx(pi); }).sort(function (a, b) { return cx(a) - cx(b); })[0] || null;
       A.pager = { info: pi, next: nx, prev: pv, last: m ? (+m[2] >= +m[3]) : false, first: m ? (+m[1] <= 1) : false };
     }
+    // ---- menu de PR.SOCIAL : « Tâches » sous le titre « Gagner » (liste des taches) et « Mes tâches » (historique) ; colonne de gauche ou barre du bas, JAMAIS « Travailler / TÂCHE » en haut ----
+    var navPick = function (pred) {
+      var m = on.filter(function (i) { return pred(i.n) && !R.isWorkTop(i.n) && (cx(i) < s.w * 0.3 || cy(i) > s.h * 0.78); });
+      m.sort(function (a, b) { return ((b.clk ? 1 : 0) - (a.clk ? 1 : 0)) || (area(b) - area(a)); });
+      return m[0] || null;
+    };
+    // « Gagner » n'est qu'un TITRE (texte, pas un bouton) : le bouton du menu est « Tâches », juste en dessous (orange quand on est sur la liste)
+    var gHead = on.filter(function (i) { return R.isGagnerNav(i.n) && cx(i) < s.w * 0.3; })[0] || null;
+    var side = on.filter(function (i) { return i.clk && !i.dis && R.isTasksTab(i.n) && !R.isWorkTop(i.n) && (cx(i) < s.w * 0.3 || cy(i) > s.h * 0.78); });
+    if (gHead) { var below = side.filter(function (i) { return i.y >= gHead.y - 4; }); if (below.length) side = below; side.sort(function (a, b) { return Math.abs(a.y - gHead.y) - Math.abs(b.y - gHead.y); }); }
+    else side.sort(function (a, b) { return area(b) - area(a); });
+    A.gagner = side[0] || null;
+    A.mine = navPick(R.isMesTachesNav);
+    A.tasksTab = pick(on, R.isTasksTab);
+    A.history = R.historyScore(on.map(function (i) { return i.n; })) >= 2 && !A.start && !A.verify && !A.next;
     A.modal = (s.dialogs && s.dialogs.length > 0) || A.coveredTitles > 0;
-    A.known = !!(anchor || A.rows.length || A.banner || A.cont || A.noTasks || A.pager || A.endOfList);
+    A.known = !!(anchor || A.rows.length || A.banner || A.cont || A.noTasks || A.pager || A.endOfList || A.history);
     return A;
   }
 
@@ -140,7 +155,7 @@
     this.task = null; this.ig = null; this.skip = new Set(); this.clicks = {};
     this.journal = []; this.errRun = 0; this.unknownTicks = 0; this.gotoAt = 0; this.blank = 0;
     this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false; this.lastRow = null; this.modalCloses = 0;
-    this.sigSame = 0; this.lastSig = '';
+    this.sigSame = 0; this.lastSig = ''; this.nav = null; this.needRefresh = false; this.gagnerTries = 0; this.gagnerAt = 0; this.wayIdx = 0; this.lit = null;
     this.sessionDone = 0; this.dayDone = this.o.dayDone | 0; this.gapUntil = 0; this.gapLong = false; this.cfKind = ''; this.cfSince = 0; this.cfLog = 0;
   }
   var P = Bot.prototype;
@@ -200,13 +215,13 @@
   };
 
   // ------------------------------------------------------------ Cloudflare, pauses, limite du jour
-  /** Page de verification / blocage Cloudflare : on ne touche a RIEN, l'utilisateur la valide a la main dans Chrome. */
+  /** Page de verification / blocage Cloudflare : on ne touche a RIEN, l'utilisateur la valide a la main dans le navigateur. */
   P.cfWait = function (which, kind, now) {
     var name = which === 'ig' ? 'Instagram' : 'PR.SOCIAL';
     if (!this.cfKind) { this.cfSince = now; this.cfLog = 0; this.log('Cloudflare (' + name + ') : ' + (kind === 'blocked' ? 'accès refusé' : 'vérification de sécurité') + ' : je ne touche à rien, le bot attend'); }
     this.cfKind = kind;
     if (kind === 'blocked') this.setStatus('Cloudflare refuse l’accès à ' + name + ' : changez de réseau / attendez, puis rechargez la page à la main');
-    else this.setStatus('Cloudflare : validez la vérification de sécurité dans Chrome (le bot attend)');
+    else this.setStatus('Cloudflare : validez la vérification de sécurité dans la page du navigateur (le bot attend)');
     var mins = (now - this.cfSince) / 60000;
     if (mins - this.cfLog >= 3) { this.cfLog = Math.floor(mins); this.log('Cloudflare : toujours en attente (' + Math.floor(mins) + ' min)'); }
     if (this.o.cfStopMin > 0 && mins >= this.o.cfStopMin) { this.cfKind = ''; this.stop('Cloudflare bloque toujours ' + name + ' après ' + this.o.cfStopMin + ' min : validez-le à la main puis relancez'); return 0; }
@@ -247,6 +262,7 @@
 
   // ------------------------------------------------------------ clics et defilement
   P.click = async function (tab, it, why) {
+    if (it.n && (R.isBrokenLink(it.n) || R.isWorkTop(it.n))) { this.log('Bouton interdit ignoré : ' + it.t); return 0; }      // « Le lien ne fonctionne pas » et « Travailler / TÂCHE » : jamais
     var x = Math.round(it.x + it.w / 2), y = Math.round(it.y + it.h / 2), t = this.now();
     var key = tab + '|' + it.n + '|' + Math.round(x / 12) + '|' + Math.round(y / 12);
     var c = this.clicks[key];
@@ -481,12 +497,59 @@
     this.stats.cancelled++; this.task = null; this.ig = null;
   };
 
+  /** Actualiser la liste comme une personne : menu « Mes tâches » -> bouton « Tâches » -> la liste revient et on la fait défiler. Repli : rechargement. */
+  P.refreshList = async function (A, s, now, why) {
+    this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false;
+    if (A.mine && !A.history) {
+      this.nav = { at: now, tries: 0, lastClickAt: 0 };
+      await this.click('pr', A.mine, 'Actualisation (' + why + ') : menu « Mes tâches »');
+      this.setStatus('Actualisation : « Mes tâches » puis « Tâches »…');
+      return 1500;
+    }
+    this.nav = null;
+    this.log('Actualisation (' + why + ') : menu « Mes tâches » introuvable, rechargement');
+    await this.a.reload('pr'); return 2000;
+  };
+  /** On est sur « Mes tâches » (historique) : bouton « Tâches » (ou le menu « Tâches ») pour revenir a la liste. */
+  P.leaveHistory = async function (A, s, now) {
+    var n = this.nav || (this.nav = { at: now, tries: 0, lastClickAt: 0 });
+    if (now - n.lastClickAt < 2200) { this.setStatus('Retour à la liste des tâches…'); return 700; }
+    var btn = A.tasksTab || A.gagner;
+    if (!btn || ++n.tries > 4) {
+      this.nav = null; this.log('Retour à la liste par le menu impossible : ouverture directe de PR.SOCIAL');
+      await this.a.goto('pr', this.o.prUrl); return 2000;
+    }
+    n.lastClickAt = now;
+    await this.click('pr', btn, 'Actualisation : bouton « Tâches »');
+    return 1500;
+  };
+
   P.stepList = async function (A, s, now) {
     this.setPhase(0);
+    if (A.known) { this.unknownTicks = 0; this.wayIdx = 0; }
+    if (A.history) return this.leaveHistory(A, s, now);                    // « Mes tâches » : aucune tâche a ouvrir ici
+    if (this.nav) {                                                         // « Mes tâches » vient d'etre appuye : on attend l'historique
+      if (this.nav.lastClickAt) this.nav = null;                            // bouton « Tâches » appuye : la liste est de retour
+      else if (now - this.nav.at < 9000) { this.setStatus('Actualisation : j’attends « Mes tâches »…'); return 600; }
+      else { this.nav = null; this.log('« Mes tâches » ne s’est pas ouvert : rechargement'); await this.a.reload('pr'); return 2000; }
+    }
+    // le robot ne travaille que lorsque « Tâches » est ORANGE dans le menu : sinon il l'appuie d'abord (3 essais ; si l'orange n'est jamais detecte il continue et recommence 2 min plus tard)
+    if (A.gagner && A.gagner.on && !A.gagner.act && !A.modal) {
+      var g = this.lit || (this.lit = { tries: 0, at: 0 });
+      if (g.tries >= 3 && now - g.at > 120000) g.tries = 0;
+      if (g.tries < 3) {
+        g.tries++; g.at = now;
+        this.setStatus('Le menu « Tâches » n’est pas orange : je l’appuie…');
+        await this.click('pr', A.gagner, 'Menu « Tâches » pas orange : je l’appuie (' + g.tries + '/3)');
+        return 2200;
+      }
+      if (g.tries === 3) { g.tries = 4; this.log('Menu « Tâches » : orange non détecté après 3 essais, je continue quand même'); }
+    } else if (A.gagner && A.gagner.act) this.lit = null;
+    if (this.needRefresh) { this.needRefresh = false; return this.refreshList(A, s, now, 'liste parcourue'); }
     if (this.needTop) { this.needTop = false; var sc0 = this.listScroller(A, s); await this.a.scroll('pr', sc0.id, -100000); return 500; }
     if (A.noTasks && !A.rows.length) {
       this.setStatus('Aucune tâche pour le moment : j’attends…');
-      if (now - (this.lastIdleReload || 0) > 30000) { this.lastIdleReload = now; this.stats.passes++; await this.a.reload('pr'); }
+      if (now - (this.lastIdleReload || 0) > 30000) { this.lastIdleReload = now; this.stats.passes++; return this.refreshList(A, s, now, 'aucune tâche'); }
       return 4000;
     }
     var cand = A.rows.filter(this.rowOk, this)[0];
@@ -500,15 +563,35 @@
       await this.click('pr', cand.item, 'Ligne : ' + cand.item.t + (cand.handle ? ' @' + cand.handle : '') + (cand.reward >= 0 ? ' ($' + cand.reward + ')' : ''));
       return 1300;
     }
-    if (!A.known) {
-      this.unknownTicks++;
-      this.setStatus('Page PR.SOCIAL non reconnue…');
-      if (this.unknownTicks === 5) { this.log('Page non reconnue : rechargement'); await this.a.reload('pr'); }
-      if (this.unknownTicks >= 12) { this.unknownTicks = 0; this.log('Page non reconnue : retour à la liste des tâches'); await this.a.goto('pr', this.o.prUrl); }
-      return 1500;
-    }
-    this.unknownTicks = 0;
+    if (!A.known) return this.findWay(A, s, now);                      // page non reconnue : on cherche un moyen, SANS JAMAIS s'arreter
+    this.unknownTicks = 0; this.gagnerTries = 0;
     return this.explore(A, s, now);
+  };
+
+  /** Page PR.SOCIAL non reconnue (tableau de bord, portefeuille, fenetre inconnue...) : le robot ne s'arrete JAMAIS. Il cherche un moyen de revenir a la liste,
+   *  dans cet ordre, en boucle : menu « Tâches » (sous le titre « Gagner »), bouton « Tâches », menu « Mes tâches » (puis « Tâches »), Échap, haut de page, rechargement, adresse directe. */
+  var WAYS = ['gagner', 'gagner', 'tab', 'mine', 'esc', 'top', 'gagner', 'reload', 'tab', 'mine', 'goto'];
+  P.findWay = async function (A, s, now) {
+    this.unknownTicks++;
+    var n = this.unknownTicks;
+    this.setStatus('Page PR.SOCIAL non reconnue : j’appuie « Tâches » du menu…');
+    if (n === 1) this.log('Page PR.SOCIAL non reconnue : je reviens à la liste par le menu « Tâches » (sous « Gagner »)');
+    var start = this.wayIdx || 0;                                         // chaque tour essaie le moyen SUIVANT (applicable) de la liste, puis recommence
+    for (var k = 0; k < WAYS.length; k++) {
+      var wi = (start + k) % WAYS.length, w = WAYS[wi];
+      if (w === 'gagner' && A.gagner) { this.wayIdx = wi + 1; this.gagnerAt = now; await this.click('pr', A.gagner, 'Menu « Tâches » : retour à la liste des tâches'); return 1800; }
+      if (w === 'tab' && A.tasksTab) { this.wayIdx = wi + 1; await this.click('pr', A.tasksTab, 'Bouton « Tâches » : retour à la liste'); return 1800; }
+      if (w === 'mine' && A.mine) { this.wayIdx = wi + 1; await this.click('pr', A.mine, 'Menu « Mes tâches » (puis « Tâches ») : actualisation'); this.nav = { at: now, tries: 0, lastClickAt: 0 }; return 1800; }
+      if (w === 'esc') { this.wayIdx = wi + 1; await this.a.key('pr', 'Escape'); return 1200; }
+      if (w === 'top') { this.wayIdx = wi + 1; await this.a.scroll('pr', 0, -100000); return 1200; }
+      if ((w === 'reload' || w === 'goto') && now - this.gotoAt > 8000) {
+        this.wayIdx = wi + 1; this.gotoAt = now;
+        if (w === 'reload') { this.log('Page non reconnue : rechargement'); await this.a.reload('pr'); }
+        else { this.log('Page non reconnue : retour direct à la liste des tâches'); await this.a.goto('pr', this.o.prUrl); }
+        return 2500;
+      }
+    }
+    return 1500;
   };
 
   P.listScroller = function (A, s) {
@@ -540,12 +623,11 @@
     }
     this.stats.passes++;
     this.setStatus('Aucune tâche acceptable : nouvelle tentative dans quelques secondes…');
-    this.log('Liste parcourue sans tâche acceptable (' + A.rows.length + ' ligne(s) vue(s)) : attente puis rechargement');
+    this.log('Liste parcourue sans tâche acceptable (' + A.rows.length + ' ligne(s) vue(s)) : attente puis actualisation (« Mes tâches » › « Tâches »)');
     await this.sleep(this.delay(15000 + this.o.rnd() * 10000));
-    this.pass = { scrolls: 0, pages: 0, netTried: false };
     this.skip = new Set(Array.from(this.skip).filter(function (k) { return k.indexOf('|3|') < 0; }));   // les commentaires restent ignores
-    await this.a.reload('pr');
-    return 2000;
+    this.needRefresh = true;                                                                              // actualisation au prochain tour (page relue d'abord)
+    return 300;
   };
 
   // ------------------------------------------------------------ Instagram
@@ -613,8 +695,9 @@
       if (!R.isFollowBtn(x.n) || !x.on && !x.clk) return;
       if (R.isSubscribeWord(x.n) && !examine) {
         if (ig.subTrap) return;
-        var sameRow = items.some(function (y) { return y !== x && R.isFollowBtn(y.n) && !R.isSubscribeWord(y.n) && Math.abs(cy(y) - cy(x)) <= Math.max(70, x.h); });
-        if (sameRow) return;
+        // un vrai « Suivre » existe sur la page (meme ligne ou non) : « S'abonner » est alors l'abonnement PAYANT du createur -> on ne le touche jamais
+        var plain = items.some(function (y) { return y !== x && R.isFollowBtn(y.n) && !R.isSubscribeWord(y.n); });
+        if (plain) return;
       }
       if (examine) { if (!f || x.y > f.y) f = x; } else if (!f || x.y < f.y) f = x;
     });

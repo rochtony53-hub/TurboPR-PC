@@ -143,6 +143,11 @@ function findBrowser(opt) {
   } else {
     ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge', '/usr/bin/brave-browser', '/usr/bin/chromium', '/usr/bin/chromium-browser'].forEach(p => c.push([path.basename(p), p]));
   }
+  if (opt.prefer) {                                   // choix explicite : « chrome », « edge » ou « brave » (jamais un autre en repli)
+    const want = { chrome: /chrome/i, edge: /edge/i, brave: /brave/i }[opt.prefer];
+    for (const [name, p] of c) if (want && want.test(name) && p && exists(p)) return { path: p, name };
+    return null;
+  }
   for (const [name, p] of c) if (p && exists(p)) return { path: p, name };
   return null;
 }
@@ -167,8 +172,8 @@ class ChromeManager extends EventEmitter {
   async launch() {
     if (await this.alive()) { this.log('Chrome deja ouvert sur le port ' + this.o.port); return { reused: true }; }
     if (!(await portFree(this.o.port))) throw new Error('Le port ' + this.o.port + ' est occupe par un autre programme (changez-le dans Réglages › Navigateur)');
-    const exe = this.o.exe || (findBrowser({ custom: this.o.custom }) || {}).path;
-    if (!exe) throw new Error('Chrome / Edge introuvable : installez Google Chrome ou indiquez son chemin dans Réglages › Navigateur');
+    const exe = this.o.exe || (findBrowser({ custom: this.o.custom, prefer: this.o.prefer }) || {}).path;
+    if (!exe) throw new Error(this.o.prefer ? 'Ce navigateur est introuvable sur cet ordinateur : choisissez-en un autre dans Réglages › Navigateur' : 'Chrome / Edge introuvable : installez Google Chrome ou indiquez son chemin dans Réglages › Navigateur');
     fs.mkdirSync(this.o.profileDir, { recursive: true });
     const args = ['--remote-debugging-port=' + this.o.port, '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + this.o.profileDir,
       '--no-first-run', '--no-default-browser-check', '--disable-features=CalculateNativeWinOcclusion,Translate',

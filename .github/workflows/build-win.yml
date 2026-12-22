@@ -11,13 +11,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Verifier la cle de licence
+      - name: Verifier la cle des jetons
         shell: bash
         run: |
           if [ -s assets/license_pubkey.txt ]; then
-            echo "Cle de licence trouvee : assets/license_pubkey.txt"
+            echo "Cle des jetons trouvee : assets/license_pubkey.txt"
           else
-            echo "::warning::assets/license_pubkey.txt est absent : l'appli sera verrouillee (licence NON_CONFIGUREE). Copiez la cle de l'APK TurboPR dans assets/."
+            echo "::warning::assets/license_pubkey.txt est absent : l'appli sera verrouillee (jetons non configures). Copiez la cle publique de l'APK TurboPR dans assets/."
           fi
       - name: Installer les dependances
         run: npm install

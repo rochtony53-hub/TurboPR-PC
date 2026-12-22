@@ -4,8 +4,8 @@
 const http = require('http');
 
 function startMocks(opt) {
-  opt = Object.assign({ pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null }, opt || {});
-  const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), headerSuivreClicks: 0, suggestSuivreClicks: 0, cf: !!opt.cf };
+  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0 }, opt || {});
+  const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf };
   const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
   const defaults = [
     { id: 1, kind: 'comment', net: 'instagram', handle: 'c1', places: 5, reward: 0.0057 },
@@ -61,28 +61,39 @@ function startMocks(opt) {
 .confirm{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:50;background:rgba(0,0,0,.5)}
 .confirm .box{background:#1f2430;padding:18px;border-radius:14px;width:300px} .confirm button{margin:8px 8px 0 0;padding:8px 12px;border-radius:8px;border:0;cursor:pointer}
 .backdrop{display:none}
+.navi{padding:9px 8px;border-radius:8px;cursor:pointer;color:#cfd3e6} .navi:hover{background:#232838} .navi.act{background:#f97316;color:#fff} .bi.act{background:#f97316;color:#fff;border-radius:8px}
+.navhead{margin-top:14px;color:#889;font-size:11px;letter-spacing:.08em;padding:4px 8px} .navlab{margin-top:200px;color:#889;font-size:11px;letter-spacing:.08em;padding:4px 8px}
+.bottombar{display:none;position:fixed;left:0;right:0;bottom:0;height:58px;background:#171a21;border-top:1px solid #262b36;justify-content:space-around;align-items:center;z-index:10}
+.bottombar .bi{cursor:pointer;padding:6px 14px;text-align:center} .bottombar .bi small{display:block;color:#f0b429;font-size:9px}
+.tabbtn{background:#232838;border:0;color:#fff;border-radius:8px;padding:7px 14px;cursor:pointer;margin-right:6px}
 @media (min-width:1100px){
   .nets{display:block} .detail{width:380px;border-left:1px solid #262b36}
   #x{display:none}
 }
 @media (max-width:1099px){
+  .bottombar{display:flex} .main{padding-bottom:72px}
   .side{display:none}
   .detail{display:none}
   body.sheet .backdrop{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20}
   body.sheet .detail{display:block;position:fixed;z-index:30;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);max-height:68vh;border-radius:16px}
 }
 </style></head><body>
-<div class="top"><b>PR.SOCIAL</b><span class="chip">Aujourd'hui $0.0029 · 1 tâche</span><span class="chip">Live</span></div>
+<div class="top"><b>PR.SOCIAL</b><span class="chip">Aujourd'hui $0.0029 · 1 tâche</span><span class="chip">Live</span>${opt.nav ? '<a id="topwork" style="cursor:pointer;margin-left:auto;background:#6c7cff;padding:6px 12px;border-radius:10px">Travailler <b>TÂCHE</b></a>' : ''}</div>
 <div class="layout">
-  <div class="side"><div>Tableau de bord</div><div><b>Tâches</b> <span class="chip">99</span></div><div>Mes tâches</div><div>Portefeuille</div></div>
+  ${opt.nav ? '<div class="side"><div class="navi" id="n-dash">Tableau de bord</div><div class="navhead" style="cursor:default">Gagner</div><div class="navi" id="n-tasks">Tâches</div><div class="navi">Portefeuille</div><div class="navlab">PREMIUM</div><div class="navi" id="n-mine">Mes tâches</div></div>'
+    : '<div class="side"><div>Tableau de bord</div><div><b>Tâches</b> <span class="chip">99</span></div><div>Mes tâches</div><div>Portefeuille</div></div>'}
   <div class="nets"><div style="color:#889;font-size:11px;margin-bottom:6px">RÉSEAUX</div><div class="net"><span>Instagram</span><span>99</span></div><div class="net"><span>TikTok</span><span>12</span></div><div class="net"><span>X</span><span>7</span></div></div>
   <div class="main" id="main"></div>
   <div class="backdrop" id="bd"></div>
   <div class="detail" id="detail"></div>
 </div>
 <div id="confirmHost"></div>
+${opt.nav ? '<div class="bottombar"><div class="bi" id="b-tasks">Tâches</div><div class="bi" id="b-mine">Mes tâches<small>premium</small></div></div>' : ''}
 <script>
 let page=1,data={items:[],total:0,running:null},sel=null,sheet=false,view={},norole=${opt.norole ? 'true' : 'false'};
+const NAV=${opt.nav ? 'true' : 'false'};let cur=${JSON.stringify(opt.nav ? opt.startView : 'tasks')};
+let lit=${opt.sideUnlit ? 'false' : 'true'};function paintSide(){['n-tasks','b-tasks'].forEach(i=>{const e=document.getElementById(i);if(e)e.classList.toggle('act',${opt.sideNever ? 'false' : "cur==='tasks'&&lit"});});}
+function go(v){cur=v;if(v==='tasks')lit=true;fetch('/api/nav',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({to:v,lit:lit&&v==='tasks'})});if(v==='tasks'){sheet=false;load();}else render();}
 const $=s=>document.querySelector(s);
 const kindTitle=t=>(t.kind==='follow'?'Abonnement':t.kind==='like'?"J'aime":'Commentaire')+' sur '+({instagram:'Instagram',tiktok:'TikTok'}[t.net]);
 const money=n=>'$'+n.toFixed(4);
@@ -90,6 +101,9 @@ async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'content-t
 async function load(){const r=await fetch('/api/tasks?page='+page);data=await r.json();if(!sel||!data.items.concat(data.current?[data.current]:[]).find(x=>x.id===sel)){sel=(data.running&&data.running.id)||(data.items[0]&&data.items[0].id)||null;}render();}
 const wide=()=>matchMedia('(min-width:1100px)').matches;
 function render(){
+  paintSide();
+  if(NAV&&cur==='dash'){$('#main').innerHTML='<div class="head"><b>Tableau de bord</b></div><div class="card"><b>Solde</b><span>$0.0087</span></div><div class="card"><b>Commencez à gagner</b><span>Ouvrez « Gagner » dans le menu.</span></div>';$('#detail').innerHTML='';return;}
+  if(NAV&&cur==='history'){$('#main').innerHTML='<div class="head"><b>Mes tâches</b><button class="tabbtn" id="tabTasks">Tâches</button><button class="tabbtn">Historique</button></div><div class="head"><span class="badge">Approuvées</span><span class="badge">Refusées</span><span>Gagné : $0.0087</span><span>7 derniers jours</span></div><div class="row"><div class="l"><div class="t">Abonnement sur Instagram</div><div class="s">@ancien · Payée</div></div><div class="r">$0.0022</div></div>';$('#detail').innerHTML='';$('#tabTasks').onclick=()=>go('tasks');return;}
   document.body.classList.toggle('sheet',sheet&&!wide());
   const rows=data.items.map(t=>'<div class="row'+(t.id===sel?' sel':'')+'" data-id="'+t.id+'"><div class="l"><div class="t">'+kindTitle(t)+'</div><div class="s">@'+t.handle+' · places : '+t.places+'</div></div><div class="r">'+money(t.reward)+'</div></div>').join('');
   const from=(page-1)*${opt.pageSize}+1,to=Math.min(page*${opt.pageSize},data.total);
@@ -139,6 +153,7 @@ function renderDetail(){
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet){sheet=false;render();}});
 document.getElementById('bd').onclick=()=>{sheet=false;render();};
 addEventListener('resize',render);
+if(NAV){const q=(i,f)=>{const e=document.getElementById(i);if(e)e.onclick=f;};q('n-dash',()=>go('dash'));q('n-tasks',()=>go('tasks'));q('n-mine',()=>go('history'));q('b-tasks',()=>go('tasks'));q('b-mine',()=>go('history'));q('topwork',()=>{fetch('/api/nav',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({to:'TOP-TRAVAILLER'})});go('tasks');});}
 load();
 </script></body></html>`;
 
@@ -156,16 +171,30 @@ load();
         setInterval(()=>{ if(window.__prbot) fetch('/cf/report?t=CF-INJECTED'); fetch('/cf/status').then(r=>r.json()).then(j=>{ if(!j.on) location.reload(); }); },250);
         </script></body></html>`);
     }
+    if ((u.pathname === '/' || u.pathname === '/tasks') && (S.weirdServed || 0) < opt.weirdLoads) {      // page que le bot ne connait pas (ni liste, ni menu) : les N premiers chargements
+      S.weirdServed = (S.weirdServed || 0) + 1; ev('weird-page', { n: S.weirdServed });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end('<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>PR.SOCIAL</title></head><body style="font:15px system-ui;background:#0f1115;color:#e8eaf0;padding:30px"><h1>Portefeuille</h1><p>Solde disponible : $0.0087</p><p>Historique des retraits</p><p>Aucun retrait pour le moment.</p><p>Programme de parrainage</p></body></html>');
+    }
     if (u.pathname === '/' || u.pathname === '/tasks') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(prPage()); }
     if (u.pathname === '/api/tasks') {
       const page = +u.searchParams.get('page') || 1;
-      const open = S.tasks.filter(t => t.status === 'open').sort((a, b) => b.reward - a.reward);
+      let open = S.tasks.filter(t => t.status === 'open').sort((a, b) => b.reward - a.reward);
+      if (opt.emptyUntilRefresh && S.refreshes === 0) open = [];
       const running = S.tasks.find(t => t.status === 'running' || t.status === 'busy') || null;
       const current = running || S.tasks.filter(t => t.status === 'verifying').pop() || null;
       return json(res, { items: open.slice((page - 1) * opt.pageSize, page * opt.pageSize), total: open.length, running, current });
     }
     const b = await body(req); const t = S.tasks.find(x => x.id === b.id);
+    if (u.pathname === '/api/nav') {
+      if (b.to === 'TOP-TRAVAILLER') ev('TOP-TRAVAILLER-CLICKED'); else ev('nav-' + b.to);
+      if (b.to === 'tasks' && b.lit) S.sideLit = true;
+      if (b.to === 'history') S.fromHistory = true;
+      if (b.to === 'tasks' && S.fromHistory) { S.fromHistory = false; S.refreshes++; ev('refreshed', { n: S.refreshes }); }
+      return json(res, { ok: 1 });
+    }
     if (u.pathname === '/api/start') {
+      if (opt.sideUnlit && !S.sideLit) ev('START-BEFORE-ORANGE');
       if (S.tasks.some(x => x.status === 'running')) { ev('start-refused'); return json(res, { error: 'other' }); }
       if (!t || t.status !== 'open') return json(res, { error: 'gone' });
       t.status = 'running'; t.startedAt = Date.now(); ev('start', { id: t.id, kind: t.kind, net: t.net }); return json(res, { ok: 1 });
@@ -199,6 +228,7 @@ load();
       return json(res, { ok: 1 });
     }
     if (u.pathname === '/ig/status') return json(res, { in: S.igLoggedIn });
+    if (u.pathname === '/ig/paid') { S.paidClicks++; ev('PAID-SUBSCRIBE-CLICKED'); return json(res, {}); }
     if (u.pathname === '/ig/header-suivre') { S.headerSuivreClicks++; ev('HEADER-SUIVRE-CLICKED'); return json(res, {}); }
     if (u.pathname === '/ig/suggest-suivre') { S.suggestSuivreClicks++; ev('SUGGESTION-SUIVRE-CLICKED'); return json(res, {}); }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -224,12 +254,23 @@ load();
     const h = parts[0] || 'x';
     if (opt.unavailable.includes(h)) return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Instagram</title><style>${igCss}</style></head><body><div class="nav">IG</div><div class="main"><h2>Cette page n'est pas disponible.</h2><p>Le lien sur lequel vous avez cliqué est peut-être rompu.</p></div></body></html>`);
     const already = S.igFollowed.has(h);
+    if (parts[0] === 'paid') return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Abonnement</title><style>${igCss}</style></head><body><div class="main"><h2>Abonnement à ${parts[1] || 'x'}</h2><p>Essai gratuit pendant 14 jours</p><p>Contenu exclusif</p></div></body></html>`);
+    const mode = opt.igMode;
+    const fbLabel = mode === 'abonner' ? (already ? 'Abonné(e)' : "S'abonner") : (already ? 'Suivi(e)' : 'Suivre');
+    const sugLabel = mode === 'abonner' ? "S'abonner" : 'Suivre';
+    const paidBtn = `<button class="btn g" id="pb">S'abonner</button>`;
+    const header = mode === 'creator-stacked'      /* createur : « S'abonner » (payant) AU-DESSUS de « Suivre », lignes differentes */
+      ? `<div style="display:flex;flex-direction:column;gap:130px"><div style="display:flex;gap:10px;align-items:center"><h2 style="margin:0">${h}</h2>${paidBtn}</div><div style="display:flex;gap:10px"><button class="btn" id="fb">${already ? 'Suivi(e)' : 'Suivre'}</button><button class="btn g">Contacter</button></div></div>`
+      : mode === 'creator-row'                       /* createur : « Suivre » + « S'abonner » sur la meme ligne */
+        ? `<div style="display:flex;gap:10px;align-items:center"><h2 style="margin:0">${h}</h2>${paidBtn}<button class="btn" id="fb">${already ? 'Suivi(e)' : 'Suivre'}</button><button class="btn g">Contacter</button></div>`
+        : `<div style="display:flex;gap:10px;align-items:center"><h2 style="margin:0">${h}</h2><button class="btn" id="fb">${fbLabel}</button><button class="btn g">Contacter</button></div>`;
     return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>${h} • Instagram</title><style>${igCss}</style></head><body><div class="nav">IG</div><div class="main">
-      <div class="prof"><div class="av"></div><div><div style="display:flex;gap:10px;align-items:center"><h2 style="margin:0">${h}</h2><button class="btn" id="fb">${already ? 'Suivi(e)' : 'Suivre'}</button><button class="btn g">Contacter</button></div>
+      <div class="prof"><div class="av"></div><div>${header}
       <div style="margin-top:14px">817 publications · 218 K followers · 845 suivi(e)s</div></div></div>
-      <div class="sug"><b>Suggestions pour vous</b><br><br><div class="card">aaa<br><button class="btn sg">Suivre</button></div><div class="card">bbb<br><button class="btn sg">Suivre</button></div></div>
+      <div class="sug"><b>Suggestions pour vous</b><br><br><div class="card">aaa<br><button class="btn sg">${sugLabel}</button></div><div class="card">bbb<br><button class="btn sg">${sugLabel}</button></div></div>
       <script>
-      document.getElementById('fb').onclick=function(){const b=this;fetch('/ig/follow?h=${h}').then(r=>r.json()).then(j=>{if(j.ok)setTimeout(()=>b.textContent='Suivi(e)',250);});};
+      document.getElementById('fb').onclick=function(){const b=this;fetch('/ig/follow?h=${h}').then(r=>r.json()).then(j=>{if(j.ok)setTimeout(()=>b.textContent=${mode === 'abonner' ? "'Abonné(e)'" : "'Suivi(e)'"},250);});};
+      const pb=document.getElementById('pb');if(pb)pb.onclick=()=>{fetch('/ig/paid').then(()=>{location.href='/paid/${h}';});};
       document.querySelectorAll('.sg').forEach(b=>b.onclick=()=>fetch('/ig/suggest-suivre'));
       </script></div></body></html>`);
   });

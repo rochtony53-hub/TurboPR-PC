@@ -146,10 +146,10 @@ function machineSeed(opt) {
 const SALT = 'turbobot-license-seal-v1';
 function describeActivation(code) {
   switch (code) {
-    case A_OK: return 'Jeton accepté : licence activée.';
+    case A_OK: return 'Jeton accepté et activé.';
     case A_BAD_FORMAT: return 'Jeton illisible. Copiez-le en entier, sans rien ajouter.';
     case A_BAD_SIGNATURE: return 'Jeton invalide (il n’a pas été créé par l’administrateur).';
-    case A_WRONG_DEVICE: return 'Ce jeton est réservé à un autre appareil. Envoyez le code appareil de CE PC (affiché dans « Licence ») à l’administrateur.';
+    case A_WRONG_DEVICE: return 'Ce jeton est réservé à un autre appareil. Envoyez le code appareil de CE PC (affiché dans l’onglet « Jeton ») à l’administrateur.';
     case A_ALREADY_USED: return 'Ce jeton a déjà été utilisé. Demandez-en un nouveau.';
     case A_OLD_TOKEN: return 'Ce jeton est d’un ancien format : il n’est plus accepté. Demandez un nouveau jeton à l’administrateur (avec le code appareil de ce PC).';
     case A_NOT_BOUND: return 'Ce jeton n’est lié à aucun appareil : il n’est plus accepté.';
@@ -157,7 +157,7 @@ function describeActivation(code) {
     case A_NO_NET: return 'Connexion Internet nécessaire pour activer le jeton (vérification de la date). Connectez-vous puis réessayez.';
     case A_DATE_PASSED: return 'Ce jeton n’est plus valable : sa date limite est dépassée. Demandez-en un nouveau.';
     case A_CLOCK: return 'L’heure du PC a été reculée. Remettez l’heure exacte (réglage automatique) puis réessayez.';
-    default: return 'Licence non configurée dans cette version de l’application : copiez assets/license_pubkey.txt (la clé publique de l’APK).';
+    default: return 'La clé de l’administrateur n’est pas intégrée à cette version : copiez assets/license_pubkey.txt (la clé publique de l’APK) puis reconstruisez l’application.';
   }
 }
 function formatRemaining(ms) {
@@ -227,18 +227,18 @@ class LicenseManager {
   remainingMs() { return Math.max(0, this.expiresAt() - this.o.now()); }
   /** Rapide (5 s de cache) : sert a verrouiller les commandes du navigateur. */
   isActive() { const n = this.o.now(); if (this.cache !== null && n - this.cacheAt < 5000 && n >= this.cacheAt) return this.cache; this.cache = this.status() === ACTIVE; this.cacheAt = n; return this.cache; }
-  gateMessage() { return this.isActive() ? '' : 'Licence requise : collez votre jeton dans « Licence » (ou renouvelez-le)'; }
+  gateMessage() { return this.isActive() ? '' : 'Jeton requis : collez votre jeton dans l’onglet « Jeton » (ou renouvelez-le)'; }
 
   /** Etat lisible pour l'interface (memes textes que l'APK). */
   info() {
     const st = this.status(); let color = 'amber', title, text;
     switch (st) {
-      case ACTIVE: color = 'green'; title = '● Licence active'; text = 'Expire le ' + formatDate(this.expiresAt()) + ' · reste ' + formatRemaining(this.remainingMs()); break;
-      case EXPIRED: color = 'red'; title = '● Licence expirée'; text = 'Demandez un nouveau jeton sur WhatsApp ou Telegram, puis collez-le ci-dessous.'; break;
+      case ACTIVE: color = 'green'; title = '● Jeton actif'; text = 'Expire le ' + formatDate(this.expiresAt()) + ' · reste ' + formatRemaining(this.remainingMs()); break;
+      case EXPIRED: color = 'red'; title = '● Jeton expiré'; text = 'Demandez un nouveau jeton sur WhatsApp ou Telegram, puis collez-le ci-dessous.'; break;
       case CLOCK: color = 'red'; title = '● Heure du PC incorrecte'; text = 'Remettez l’heure exacte (réglage automatique) pour continuer.'; break;
-      case TAMPERED: color = 'red'; title = '● Données de licence invalides'; text = 'Collez un nouveau jeton pour réactiver la licence.'; break;
-      case NO_KEY: color = 'red'; title = '● Licence non configurée'; text = 'Cette version ne contient pas la clé de licence : copiez « license_pubkey.txt » de l’APK dans le dossier assets du projet.'; break;
-      default: title = '● Licence requise'; text = 'Collez le jeton reçu de l’administrateur pour utiliser TurboPR PC.';
+      case TAMPERED: color = 'red'; title = '● Données du jeton altérées'; text = 'Collez un nouveau jeton pour réactiver le robot.'; break;
+      case NO_KEY: color = 'red'; title = '● Clé de l’administrateur absente'; text = 'Cette version ne contient pas la clé de l’administrateur : copiez « license_pubkey.txt » de l’APK dans le dossier assets du projet.'; break;
+      default: title = '● Jeton requis'; text = 'Collez le jeton reçu de l’administrateur pour utiliser TurboPR PC.';
     }
     return { status: st, active: st === ACTIVE, color, title, text, device: this.deviceCode(), expiresAt: st === ACTIVE ? this.expiresAt() : 0, remainingMs: st === ACTIVE ? this.remainingMs() : 0 };
   }

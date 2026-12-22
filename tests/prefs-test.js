@@ -10,7 +10,7 @@ t('defaut maxPerDay 0', d.maxPerDay === 0);
 t('defaut ecart 3-6', d.minGap === 3 && d.maxGap === 6);
 t('defaut pause 40 / 60-120', d.pauseEvery === 40 && d.pauseMin === 60 && d.pauseMax === 120);
 t('defaut vitesse 3 (Rapide : plus rapide que l\'APK)', d.speed === 3 && P.speedName(d.speed) === 'Rapide');
-t('defaut curseur actif, mode chrome, port 9223', d.cursor === true && d.mode === 'chrome' && d.port === 9223);
+t('defaut curseur actif, navigateur integre, port 9223', d.cursor === true && d.mode === 'embedded' && d.browser === 'auto' && d.port === 9223);
 t('defaut test off', d.testMode === false);
 
 // ---- bornes
@@ -26,7 +26,8 @@ t('pauseMax >= pauseMin', P.normalize({ pauseMin: 300, pauseMax: 10 }).pauseMax 
 t('vitesse bornee 1..5', P.normalize({ speed: 0 }).speed === 1 && P.normalize({ speed: 9 }).speed === 5);
 t('texte invalide -> defaut', P.normalize({ minGap: 'abc', speed: null }).minGap === 3 && P.normalize({ speed: null }).speed === 3);
 t('booleens invalides -> defaut', P.normalize({ cursor: 'oui' }).cursor === true);
-t('mode inconnu -> chrome', P.normalize({ mode: 'x' }).mode === 'chrome' && P.normalize({ mode: 'integrated' }).mode === 'integrated');
+t('mode inconnu -> integre ; chrome conserve ; ancien « integrated » -> integre', P.normalize({ mode: 'x' }).mode === 'embedded' && P.normalize({ mode: 'chrome' }).mode === 'chrome' && P.normalize({ mode: 'integrated' }).mode === 'embedded');
+t('choix du navigateur : auto / chrome / edge / brave / custom, sinon auto', ['auto', 'chrome', 'edge', 'brave', 'custom'].every(b => P.normalize({ browser: b }).browser === b) && P.normalize({ browser: 'firefox' }).browser === 'auto' && P.normalize({ browser: 5 }).browser === 'auto');
 t('skin inconnu -> pro', P.normalize({ skin: 'x' }).skin === 'pro' && P.normalize({ skin: 'gamer' }).skin === 'gamer');
 t('port borne', P.normalize({ port: 80 }).port === 1024 && P.normalize({ port: 70000 }).port === 65535);
 t('chemin navigateur nettoye', P.normalize({ browserPath: ' "C:\\x\\chrome.exe"\n ' }).browserPath === 'C:\\x\\chrome.exe');
@@ -87,6 +88,14 @@ for (let i = 0; i < 80; i++) ss.setItem('prbot-st-ig-2026' + String(1000 + i), '
 S.add(P.ST.DONE, 1);
 let n = 0; for (const k of Object.keys(ss.m)) if (k.startsWith('prbot-st-ig-')) n++;
 t('purge a 60 jours', n <= 60, n);
+
+// ---- migration : reglages d'avant le navigateur integre (sans « rev ») -> integre une fois, puis le choix de l'utilisateur est respecte
+(function () {
+  const m = new P.MemStorage(); m.setItem('prbot-prefs-v2', JSON.stringify({ speed: 4, mode: 'chrome' }));
+  const a = new P.Store(m); t('anciens reglages : mode chrome -> integre (une fois), le reste conserve', a.all().mode === 'embedded' && a.all().speed === 4, a.all().mode);
+  a.set({ mode: 'chrome', browser: 'edge' });
+  const b = new P.Store(m); t('puis le choix « Chrome / Edge » de l\'utilisateur est conserve', b.all().mode === 'chrome' && b.all().browser === 'edge' && b.all().rev === 3, b.all());
+})();
 
 console.log('prefs : ' + ok + ' ok / ' + ko + ' echec');
 process.exit(ko ? 1 : 0);

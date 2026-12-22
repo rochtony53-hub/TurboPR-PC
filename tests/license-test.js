@@ -50,7 +50,7 @@ function mk(o) {
   ck('jeton valide : accepté', res.ok && res.code === Lic.A_OK, res.message);
   ck('licence ACTIVE', a.m.status() === Lic.ACTIVE && a.m.isActive());
   ck('fin = 2030-01-01 fin de journée (UTC)', a.m.expiresAt() === Date.UTC(2030, 0, 2), a.m.expiresAt());
-  ck('info : titre et texte comme l’APK', /Licence active/.test(a.m.info().title) && /Expire le 02\/01\/2030|Expire le 01\/01\/2030/.test(a.m.info().text) && a.m.info().color === 'green', a.m.info().text);
+  ck('info : titre et texte comme l’APK', /Jeton actif/.test(a.m.info().title) && /Expire le 02\/01\/2030|Expire le 01\/01\/2030/.test(a.m.info().text) && a.m.info().color === 'green', a.m.info().text);
   ck('info : code appareil fourni', a.m.info().device === 'TB-' + V.codes.dev1);
   ck('gateMessage vide quand active', a.m.gateMessage() === '');
   // ressaisie du meme jeton : ne rallonge rien
@@ -77,7 +77,7 @@ function mk(o) {
   ck('jeton « date + heure » : accepté à 11 h', res.ok && a.m.expiresAt() === Date.UTC(2027, 2, 10, 12, 0), res.code + ' ' + a.m.expiresAt());
   ck('… reste 1 h', Lic.formatRemaining(a.m.remainingMs()) === '1 h 0 min', Lic.formatRemaining(a.m.remainingMs()));
   a.clock.now = Date.UTC(2027, 2, 10, 12, 1); a.clock.net = a.clock.now; a.m.cache = null;
-  ck('… expiré à 12 h 01', a.m.status() === Lic.EXPIRED && !a.m.isActive() && /expirée/.test(a.m.info().title));
+  ck('… expiré à 12 h 01', a.m.status() === Lic.EXPIRED && !a.m.isActive() && /expiré/.test(a.m.info().title));
   res = await a.m.activate(tok('untilAt_2027-03-10_12h_dev1')); ck('… ressaisir un jeton expiré : refusé', res.code === Lic.A_DATE_PASSED);
 
   // ---- horloge reculée / heure en ligne / alteration
@@ -95,7 +95,7 @@ function mk(o) {
 
   const dir = tmp(); a = mk({ dir }); await a.m.activate(good);
   const f = path.join(dir, 'license.json'); const j = JSON.parse(fs.readFileSync(f, 'utf8')); j.exp += 365 * DAY; fs.writeFileSync(f, JSON.stringify(j));
-  a.m.cache = null; ck('fichier de licence modifié à la main : détecté', a.m.status() === Lic.TAMPERED && !a.m.isActive() && /invalides/.test(a.m.info().title));
+  a.m.cache = null; ck('fichier de licence modifié à la main : détecté', a.m.status() === Lic.TAMPERED && !a.m.isActive() && /altérées/.test(a.m.info().title));
   res = await a.m.activate(good); ck('un jeton valide répare l’état altéré', res.ok && a.m.status() === Lic.ACTIVE);
   // copie du fichier sur un autre PC (autre identifiant) : refusée
   const dirB = tmp(); fs.copyFileSync(path.join(dir, 'license.json'), path.join(dirB, 'license.json'));

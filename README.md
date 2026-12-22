@@ -1,75 +1,70 @@
-# TurboPR PC (version Windows)
+# TurboPR PC (version Windows) — 0.3.1
 
 Robot de bureau pour **PR.SOCIAL** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
-même licence (jeton `TB…`), mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE).
+mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
-> **v0.2.0 — non testé sur un vrai Windows, dans un vrai Electron, ni sur le vrai PR.SOCIAL / Instagram** (rien de tout cela n'est joignable depuis l'environnement où il a été écrit).
-> Ce qui a été testé : le « cerveau » (`core/`), la licence (jetons créés par le vrai code Java de TurboBot, clé de TEST), la partie Chrome (CDP) contre un **vrai Chromium** et de **faux** sites
-> dessinés d'après vos captures, l'interface (vraie page, faux pont `window.prbot`) et `main.js` / `preload.js` (faux module `electron`). Voir « Tests ».
+> **v0.3.1 — non testé sur un vrai Windows, dans un vrai Electron, ni sur le vrai PR.SOCIAL / Instagram** (rien de tout cela n'est joignable depuis l'environnement où il a été écrit).
+> Ce qui a été testé : le « cerveau » (`core/`), le jeton (jetons créés par le vrai code Java de TurboBot, clé de TEST), le pilotage d'un **vrai Chromium** contre de **faux** sites dessinés d'après vos captures,
+> l'interface (vraie page, faux pont `window.prbot`), `main.js` / `preload.js` (faux module `electron` + vrai Chromium) et l'embarquement des vues (fausses `WebContentsView` portées par un vrai Chromium). Voir « Tests ».
 
-## Pourquoi un vrai Chrome ? (Cloudflare)
-Cloudflare bloque la connexion à PR.SOCIAL dans un navigateur intégré. Le robot **pilote donc le vrai Chrome (ou Edge)** de l'ordinateur, dans un **profil à part** (`%APPDATA%\TurboPR PC\chrome-profile`) :
-1. **Ouvrir Chrome** (bouton dans « Préparation ») : Chrome s'ouvre sur PR.SOCIAL + Instagram, **sans** drapeau d'automatisation.
-2. Vous vous connectez **vous-même** une fois (PR.SOCIAL, Instagram) et validez Cloudflare à la main. La session reste dans ce profil.
-3. **Démarrer** : le robot s'attache à ce Chrome (port local `127.0.0.1:9223`, jamais ouvert au réseau) et travaille avec de vrais évènements souris / molette, avec **curseur visible** (réglable).
-Si Cloudflare réapparaît, le robot **attend** (« Cloudflare : validez la vérification de sécurité dans Chrome ») sans injecter quoi que ce soit dans la page ; vous la validez dans Chrome, il reprend tout seul (et s'arrête si le blocage dure trop longtemps).
-Le mode « navigateur intégré » (webview) reste disponible dans Réglages → Navigateur, en secours.
+## Navigateur : intégré (par défaut) ou Chrome / Edge / Brave
+**Réglages › Navigateur** (propre à chaque navigateur de TurboPR, voir plus bas) :
+- **Intégré** (défaut) : le robot travaille dans une fenêtre Chromium **dans TurboPR**, aucun autre navigateur à ouvrir. Deux vues (PR.SOCIAL / Instagram), barre ◀ ▶ ⟳ + adresse, sessions conservées (partitions persistantes). Vous vous connectez **vous-même** et validez Cloudflare **à la main** ; le navigateur intégré garde l'identité honnête d'Electron (rien n'est déguisé). **Cloudflare peut le refuser : c'est impossible à promettre** — dans ce cas, choisissez Chrome / Edge / Brave.
+- **Chrome / Edge / Brave** (au choix, ou « Autre navigateur » + chemin) : le robot pilote le vrai navigateur dans un profil à part (`%APPDATA%\TurboPR PC\chrome-profile`, `chrome-profile-2`…), port local `127.0.0.1:9223` (+1 par navigateur). **C'est le seul mode qui permet la connexion Google et les extensions** (Google refuse la connexion dans un navigateur intégré, et Electron ne charge pas les extensions Chrome) ; vous y installez vos extensions et vous connectez à Google normalement.
 
-## Licence (jeton)
-Même système que l'APK : jeton `TB…` signé (ECDSA P-256), lié à l'appareil, mêmes durées, protection contre le retour en arrière de l'horloge.
-- Onglet **Licence** : votre **code appareil `TB-XXXX-XXXX`** (bouton Copier), une case pour coller le jeton, **Activer**.
-- Boutons **WhatsApp** (`wa.me/261322064574`, message prêt avec le code appareil) et **Telegram** (`t.me/afreebotelegram`, message copié dans le presse-papiers) pour demander un jeton.
-- Même **admin** que l'APK : l'admin saisit le code `TB-…` **du PC** pour un jeton lié au PC. Un jeton émis pour un téléphone ne marche pas ici ; un jeton « public » (sans appareil, ≤ 31 jours) marche sur les deux.
-- **Clé publique** : l'appli lit `assets/license_pubkey.txt`. Ce fichier **n'est pas dans le zip** (comme pour l'APK) : copiez celui de l'APK (voir « Construire »). Sans lui : « licence NON_CONFIGURÉE », robot verrouillé.
-- Licence inactive : aucune commande n'est envoyée au navigateur.
+## Plusieurs navigateurs (1 par défaut, 4 au maximum)
+- Au départ **1 navigateur**. Bouton **« + Ajouter un navigateur »** (jusqu'à 4). Chacun a **son PR.SOCIAL et son Instagram**, sa session / son profil, **son propre robot** (même fonctionnement), **ses propres réglages** et ses statistiques ; un nouveau navigateur démarre avec les réglages du 1er puis devient indépendant.
+- **Un seul jeton** pour tout le logiciel.
+- Vue **« Un seul »** (navigateur sélectionné) ou **« Tous (2×2) »** : tous visibles en même temps, chacun avec son en-tête (voyant, état, PR / IG, ▶ / ■). **Tout démarrer / Tout arrêter** pour les robots.
+- Chaque navigateur peut être en mode intégré ou Chrome / Edge / Brave. **Supprimer ce navigateur** (Réglages) : seulement le dernier, jamais le 1er.
+- **Honnêteté** : tous les navigateurs partagent **le même PC et la même connexion Internet (même adresse IP)**. TurboPR **ne cache pas** cela (ni proxy, ni changement d'IP, ni empreinte modifiée) : PR.SOCIAL peut donc voir plusieurs comptes venant du même appareil et son règlement peut l'interdire ; c'est à vous de vérifier ses règles.
 
-## Réglages (mêmes que l'APK)
-Limite par jour (0 = illimité) · écart mini / maxi entre tâches (3 / 6 s) · pause toutes les N tâches (40, 60–120 s) · **vitesse** (Prudent · Normal · **Rapide** (défaut) · Turbo · Ultra Pro) · curseur · notification · **mode test** (le robot prépare la tâche mais ne clique pas « Vérifier ») · réseaux / types (Instagram : abonnement, J'aime ; TikTok, X, Facebook affichés « non géré sur PC »).
-Statistiques sur 7 jours. Bouton « Valeurs par défaut ». Apparence : **Pro** ou **Gamer**.
+## Jeton (pas de licence)
+Le logiciel PC n'a **pas de licence** : seulement des **jetons** `TB…` signés (ECDSA P-256), liés à l'appareil, mêmes durées que l'APK, protection contre le retour en arrière de l'horloge. **Seuls les jetons créés dans l'application Admin de l'APK fonctionnent** (l'admin de l'APK est l'admin du logiciel).
+- Onglet **Jeton** : votre **code appareil `TB-XXXX-XXXX`** (Copier), une case pour coller le jeton, **Activer**.
+- Boutons **WhatsApp** (`wa.me/261322064574`, message prêt avec le code appareil) et **Telegram** (`t.me/afreebotelegram`, message copié) pour demander un jeton.
+- Dans l'Admin de l'APK : saisir le code `TB-…` **du PC** pour créer un jeton lié au PC.
+- **Clé publique** : l'appli lit `assets/license_pubkey.txt` (fichier **absent du zip**, déjà dans votre dépôt). Sans lui : robot verrouillé.
+- Sans jeton valide, aucune commande n'est envoyée aux navigateurs.
+
+## Navigation sur PR.SOCIAL
+Dans le menu latéral, **« Gagner » n'est qu'un titre** (texte, pas un bouton) : le bouton est **« Tâches »**, juste en dessous (jamais le « Travailler / TÂCHE » du haut). **Le robot ne travaille que lorsque « Tâches » est ORANGE** dans le menu : s'il ne l'est pas, il l'appuie d'abord (3 essais ; si l'orange n'est jamais détecté il continue quand même et réessaie 2 minutes plus tard). Quand il n'y a plus de tâche : bouton du bas **« Mes tâches »** (libellé premium) puis bouton **« Tâches »**, puis il fait défiler la liste en boucle. **S'il ne reconnaît pas la page, il ne s'arrête jamais** : il appuie « Tâches » du menu, puis essaie d'autres moyens (actualisation…) sans fin, jusqu'à ce que vous l'arrêtiez.
+Instagram : **« S'abonner »** n'est jamais cliqué s'il existe un bouton « Suivre » simple sur la page.
+**TurboAbonnés** : « bientôt disponible » (entrée du menu, canal grisé, page dédiée).
 
 ## Interface
-Barre de transport (Démarrer / Pause / Arrêter), afficheurs ÉTAT · AUJOURD'HUI · SESSION · ÉCART, séquenceur à 5 pas, rack de canaux, vumètre d'activité, console.
-**Aperçu** (PR.SOCIAL / Instagram) : bouton **Agrandir** (panneau principal), **Plein écran** (ou `F11`, ou double-clic sur l'en-tête de l'aperçu), `Échap` pour revenir.
-L'aperçu suit l'onglet actif de Chrome (Chrome ne dessine que l'onglet visible) ; « Aperçu en pause » s'affiche si Chrome est réduit.
-Fenêtre étroite : une seule colonne, navigation en bas.
+Style « argile 3D » de l'APK : pièces arrondies, dégradé aux couleurs du logo One Space (orange → rouge → rose ; violet en mode Gamer), net à toutes les tailles (CSS, sans flou ni image étirée). Apparences **Pro** / **Gamer**.
+Barre de transport (Démarrer / Pause / Arrêter), afficheurs ÉTAT · AUJOURD'HUI · SESSION · ÉCART, séquenceur à 5 pas, rack de canaux, vumètre, console. Scène **Agrandir** / **Plein écran** (`F11`), `Échap` pour revenir. Fenêtre étroite : une colonne, navigation en bas.
 
-## Le flux (mêmes dingana que l'APK)
-| Étape | Ce que le robot reconnaît à l'écran | Ce qu'il fait |
+## Réglages (mêmes que l'APK)
+Limite par jour (0 = illimité) · écart mini / maxi (3 / 6 s) · pause toutes les N tâches (40, 60–120 s) · **vitesse** (Prudent · Normal · **Rapide** · Turbo · Ultra Pro) · curseur · notification · **mode test** · réseaux / types (Instagram : abonnement, J'aime ; TikTok, X, Facebook : « non géré sur PC »). Statistiques sur 7 jours par navigateur.
+
+## Le flux
+| Étape | Ce que le robot reconnaît | Ce qu'il fait |
 |---|---|---|
-| **TÂCHE** | lignes « Abonnement / J'aime sur Instagram — @compte · places : N — $récompense », pagination « 81–87 sur 87 », « Fin de la liste. » | choisit la 1re ligne utile (Instagram, abonnement ou J'aime, places > 0) ; **fait défiler la liste à la molette**, passe à la page suivante, recharge si rien |
-| **COMMENCÉ** | fiche de la tâche (fenêtre modale ou panneau de droite), « Commencer · $… », badge « En cours » | lit le type, refuse les commentaires, les autres réseaux et toute tâche qui demande une capture d'écran ; appuie sur « Commencer » |
-| **LIEN** | carte du lien `www.instagram.com/…` | ouvre le lien dans l'onglet Instagram ; « Suivre » (jamais « Suivi(e) », « Demandé » ni le « Suivre » d'une suggestion) ou le cœur du post |
-| **VÉRIFICATION** | « Vérifier mon abonnement / J'aime », « Revérifier », « Le service de vérification est occupé » | revient à PR.SOCIAL, appuie sur Vérifier ; si « occupé » : Revérifier (4 essais, attentes croissantes) |
-| **SUIVANTE** | « En vérification », « Tâche suivante → » | compte la tâche, appuie sur « Tâche suivante » |
+| **TÂCHE** | lignes « Abonnement / J'aime sur Instagram — @compte · places : N », pagination, « Fin de la liste. » | choisit la 1re ligne utile ; défile, change de page, actualise (Mes tâches → Tâches) |
+| **COMMENCÉ** | fiche de la tâche, « Commencer », badge « En cours » | refuse commentaires, autres réseaux, tâches avec capture ; appuie sur « Commencer » |
+| **LIEN** | carte du lien `www.instagram.com/…` | ouvre le lien dans l'onglet Instagram ; « Suivre » (jamais « Suivi(e) », « Demandé » ni suggestion) ou le cœur du post |
+| **VÉRIFICATION** | « Vérifier mon abonnement / J'aime », « Revérifier », « service occupé » | revient à PR.SOCIAL, Vérifier ; si occupé : Revérifier (4 essais) |
+| **SUIVANTE** | « En vérification », « Tâche suivante → » | compte la tâche, passe à la suivante |
 
-Interdits : **jamais** « Le lien ne fonctionne pas » ; « Annuler la tâche » seulement pour abandonner une tâche impossible.
-Aussi gérés : bandeau « Tâche en cours — Continuer », « Un peu trop vite » (attente), « Aucune tâche pour le moment », connexion demandée (attente), « Action bloquée » Instagram (arrêt), page Cloudflare (attente).
+Interdits : **jamais** « Le lien ne fonctionne pas », jamais de déconnexion, jamais de « Ne plus suivre » ; « Annuler la tâche » seulement pour une tâche impossible. Cloudflare : le robot **attend** que vous validiez, sans rien injecter ni contourner.
 
 ## Construire l'installateur (GitHub Actions, depuis Termux)
 ```
-# 1) copier le projet dans le dépôt, puis la clé de l'APK (la même clé publique) :
-mkdir -p ~/TurboPR-PC/assets && cp ~/Turbobot/app/src/main/assets/license_pubkey.txt ~/TurboPR-PC/assets/
-# 2) pousser :
-cd ~/TurboPR-PC && git add -A && git commit -m "TurboPR PC 0.2.0" && git push
+cd ~/TurboPR-PC && git add -A && git commit -m "TurboPR PC 0.3.1" && git push
 gh run watch
 rm -rf ~/tmp-exe && gh run download -n prbot-pc-win -D ~/tmp-exe
 ```
-Le workflow produit deux fichiers : **`TurboPR-PC-Setup-<version>.exe`** (installateur : choix du dossier, raccourcis Bureau + menu Démarrer, icône One Space) et **`TurboPR-PC-Portable-<version>.exe`** (sans installation).
-Windows SmartScreen peut afficher « éditeur inconnu » (l'exe n'est pas signé) : « Informations complémentaires » → « Exécuter quand même ».
-En local (Node 20 sur Windows) : `npm install` puis `npm start` (ou `npm run dist`).
+Deux fichiers : **`TurboPR-PC-Setup-<version>.exe`** (installateur) et **`TurboPR-PC-Portable-<version>.exe`** (sans installation). SmartScreen peut afficher « éditeur inconnu » (exe non signé) : « Informations complémentaires » → « Exécuter quand même ». En local (Node 20 sur Windows) : `npm install` puis `npm start`.
 
 ## Tests
-- Sans navigateur : `npm run test:unit` (réglages 49 vérifications, licence 66).
-- Avec Chromium de Playwright (`npm i playwright`) : `npm test` = en plus `tests/run.js` (65), `tests/electron-adapter-test.js` (8), `tests/cdp-run.js` (141 : tout le flux via CDP contre de faux sites, défilement à la molette, vitesses, licence inactive), `tests/main-ipc-test.js` (62 : `main.js` + `preload.js` avec un faux `electron`), `tests/ui-test.js` (126 : vraie page, licence, réglages, aperçu agrandi, 7 largeurs × 2 apparences).
-- `tests/java/LicenseGen.java` : génère les jetons de TEST avec le vrai `LicenseCodec` Java (clé de test, jamais la vraie).
-
-## Fichiers
-`core/` : `rules.js` (règles pures) · `pagescript.js` (lecture de page) · `bot.js` (états) · `chrome-adapter.js` (souris / molette / curseur via CDP) · `cdp.js` (Chrome : lancement, attache, filtre de commandes) · `license.js` (jeton) · `prefs.js` (réglages, stats).
-`renderer/` : interface. `main.js` / `preload.js` : Electron (Chrome, licence, contacts ; fenêtre isolée). `build/` : icône One Space (`.ico` 16–256, `.png`, bandeau de l'installateur).
+- `npm run test:unit` : réglages + jeton.
+- Avec Chromium de Playwright (`npm i playwright`) : `npm test` = en plus `run.js` (cerveau), `embedded-test.js` (navigateur intégré), `cdp-run.js` (tout le flux contre de faux sites), `main-ipc-test.js` (`main.js` + `preload.js`, plusieurs navigateurs), `ui-test.js` (vraie page, 2 robots en même temps, 7 largeurs × 2 apparences).
+- `tests/java/LicenseGen.java` : jetons de TEST avec le vrai `LicenseCodec` Java.
 
 ## Limites connues
-- Cloudflare peut quand même demander une vérification à Chrome : faites-la à la main une fois ; rien n'est contourné.
-- Les textes de PR.SOCIAL / Instagram viennent de vos captures et de l'APK ; si un libellé change, le robot se met en attente et l'écrit dans le Journal.
-- Instagram Web peut limiter le compte : « Action bloquée » arrête le robot. Les vitesses Turbo / Ultra Pro augmentent ce risque (et « Un peu trop vite » sur PR.SOCIAL).
-- La vérification de licence côté client est basique (comme toute application de bureau).
-- Pas encore : commentaires, X / TikTok / Facebook, tâches avec capture d'écran.
+- Pas testé sur le vrai Electron / Windows / PR.SOCIAL : un libellé réel différent de vos captures met le robot en attente (écrit dans le Journal).
+- Cloudflare peut refuser le navigateur intégré ; Google refuse la connexion dans un navigateur intégré.
+- Instagram Web peut limiter un compte (« Action bloquée » arrête le robot) ; Turbo / Ultra Pro augmentent le risque.
+- Pas encore : commentaires, X / TikTok / Facebook, tâches avec capture.

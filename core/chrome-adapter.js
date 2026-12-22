@@ -35,7 +35,7 @@
     try { return await this.io.send(tab, method, params, timeoutMs); }
     catch (e) {
       var m = e && e.message ? e.message : String(e);
-      if (/connexion perdue|pas connect|Chrome est ferm|^Licence/i.test(m)) { var f = new Error(m.replace(/^Error:\s*/, '')); f.fatal = true; throw f; }
+      if (/connexion perdue|pas connect|Chrome est ferm|^(Licence|Jeton)/i.test(m)) { var f = new Error(m.replace(/^Error:\s*/, '')); f.fatal = true; throw f; }
       throw e;
     }
   };

@@ -9,7 +9,7 @@
   'use strict';
 
   function install() {
-    if (window.__prbot && window.__prbot.v === 5) return 'ok';
+    if (window.__prbot && window.__prbot.v === 6) return 'ok';
     var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, HEAD: 1, META: 1, LINK: 1, TITLE: 1, TEMPLATE: 1, BR: 1, HR: 1, PATH: 1, CIRCLE: 1, RECT: 1, LINE: 1,
       POLYLINE: 1, POLYGON: 1, G: 1, DEFS: 1, USE: 1, CLIPPATH: 1, ELLIPSE: 1, MASK: 1, IMG: 0 };
     var ROLES = { button: 1, link: 1, tab: 1, menuitem: 1, checkbox: 1, option: 1, switch: 1, radio: 1 };
@@ -26,6 +26,36 @@
       var ti = el.getAttribute && el.getAttribute('tabindex');
       if (ti !== null && ti !== undefined && ti !== '' && +ti >= 0) return true;
       return cs.cursor === 'pointer';
+    }
+    /** Orange ? (couleur « rgb(a) » calculee) : teinte 10-44 degres, vive. */
+    function isOrange(c) {
+      var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\/\s]+([\d.]+))?/.exec(c || '');
+      if (!m) return false;
+      if (m[4] !== undefined && +m[4] < 0.25) return false;
+      var r = +m[1] / 255, g = +m[2] / 255, b = +m[3] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+      if (mx < 0.6 || d < 0.3 || mx === 0 || d / mx < 0.55) return false;
+      var h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h = h * 60; if (h < 0) h += 360;
+      return h >= 10 && h <= 44;
+    }
+    /** Element « actif » du menu (pastille orange) : attribut ARIA / classe active, ou fond, texte, liseré, icone orange (l'element, 2 parents, icones). */
+    function activeOf(el) {
+      var nodes = [el], p = el.parentElement, k;
+      for (k = 0; k < 2 && p && p !== document.body; k++, p = p.parentElement) nodes.push(p);
+      var kids = el.querySelectorAll ? el.querySelectorAll('*') : [];
+      for (k = 0; k < kids.length && k < 12; k++) if (kids[k].namespaceURI === 'http://www.w3.org/2000/svg') nodes.push(kids[k]);      // icones seulement (une pastille de compteur orange ne compte pas)
+      for (k = 0; k < nodes.length; k++) {
+        var n = nodes[k], ac = n.getAttribute && n.getAttribute('aria-current');
+        if ((ac && ac !== 'false') || (n.getAttribute && n.getAttribute('aria-selected') === 'true')) return true;
+        var cl = (n.getAttribute && n.getAttribute('class')) || '';
+        if (/(^|[\s_-])(active|selected|current|is-active)($|[\s_-])/i.test(cl)) return true;
+        var cs2 = getComputedStyle(n);
+        if (isOrange(cs2.backgroundColor) || isOrange(cs2.color)) return true;
+        if (parseFloat(cs2.borderLeftWidth) > 0 && isOrange(cs2.borderLeftColor)) return true;
+        if (parseFloat(cs2.borderBottomWidth) > 0 && isOrange(cs2.borderBottomColor)) return true;
+        if (n.namespaceURI === 'http://www.w3.org/2000/svg' && (isOrange(cs2.fill) || isOrange(cs2.stroke))) return true;
+      }
+      return false;
     }
     function snap() {
       var vw = window.innerWidth, vh = window.innerHeight;
@@ -73,6 +103,7 @@
         };
         if (flags.href) item.href = flags.href;
         if (flags.al) item.al = 1;
+        if (flags.clk && on && t.length <= 24 && (r.left < vw * 0.3 || r.top > vh * 0.78)) { try { if (activeOf(el)) item.act = 1; } catch (e) { /* ignore */ } }
         items.push(item);
       }
 
@@ -206,7 +237,7 @@
     }
     function cursorHide() { try { if (cursorEl) { cursorEl.style.opacity = '0'; } curPos = null; } catch (e) { /* ignore */ } return true; }
 
-    window.__prbot = { v: 5, snap: snap, scrollBy: scrollBy, scrollInfo: scrollInfo, clickSynth: clickSynth, cursorMove: cursorMove, cursorClick: cursorClick, cursorHide: cursorHide };
+    window.__prbot = { v: 6, snap: snap, scrollBy: scrollBy, scrollInfo: scrollInfo, clickSynth: clickSynth, cursorMove: cursorMove, cursorClick: cursorClick, cursorHide: cursorHide };
     return 'ok';
   }
 

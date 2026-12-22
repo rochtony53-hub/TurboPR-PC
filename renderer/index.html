@@ -29,10 +29,20 @@
     </div>
 
     <div class="tools">
-      <button id="licChip" class="chip" title="Licence"><i class="led" id="licLed"></i><span id="licChipT">Licence</span></button>
+      <button id="licChip" class="chip" title="Jeton"><i class="led" id="licLed"></i><span id="licChipT">Jeton</span></button>
       <button id="bSkin" class="chip" title="Changer l'apparence (Pro / Gamer)"><span id="bSkinT">Mode gamer</span></button>
     </div>
   </header>
+
+  <!-- ===== navigateurs : 1 par défaut, jusqu'à 4 (chacun : son PR.SOCIAL, son Instagram, son robot, ses réglages ; un seul jeton) ===== -->
+  <div id="instBar" aria-label="Navigateurs">
+    <div id="instChips" class="chips" role="tablist"></div>
+    <button id="bAddInst" class="btn" title="Ajouter un navigateur (4 au maximum)">+ Ajouter un navigateur</button>
+    <span class="sp"></span>
+    <div class="seg" id="viewSeg" hidden><button data-v="single" title="Un navigateur à la fois">Un seul</button><button data-v="grid" title="Tous les navigateurs en même temps">Tous (2×2)</button></div>
+    <button id="bAllStart" class="btn" hidden title="Démarrer le robot de chaque navigateur">Tout démarrer</button>
+    <button id="bAllStop" class="btn" hidden title="Arrêter tous les robots">Tout arrêter</button>
+  </div>
 
   <!-- ===== barre « gamer » (visible seulement dans l'apparence Gamer) ===== -->
   <div id="gamer" class="gonly" aria-label="Progression">
@@ -47,9 +57,10 @@
     <nav id="nav" aria-label="Sections">
       <button data-view="bot" class="on"><svg viewBox="0 0 24 24"><path d="M5 5h14v10H5zM9 19h6M12 15v4"/></svg><span>Robot</span></button>
       <button data-view="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6"/></svg><span>Réglages</span></button>
-      <button data-view="license"><svg viewBox="0 0 24 24"><path d="M8 11V8a4 4 0 018 0v3M6 11h12v9H6z"/></svg><span>Licence</span></button>
+      <button data-view="license"><svg viewBox="0 0 24 24"><path d="M8 11V8a4 4 0 018 0v3M6 11h12v9H6z"/></svg><span>Jeton</span></button>
       <button data-view="stats"><svg viewBox="0 0 24 24"><path d="M5 20V11M10 20V5M15 20V9M20 20V14"/></svg><span>Stats</span></button>
       <button data-view="log"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 11h14M5 16h9"/></svg><span>Journal</span></button>
+      <button data-view="turbo" class="soon" title="TurboAbonnés : bientôt disponible"><svg viewBox="0 0 24 24"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg><span>Turbo<br>Abonnés</span></button>
     </nav>
 
     <main id="main">
@@ -59,8 +70,8 @@
           <div class="panel pPrep" id="pPrep">
             <h3>Préparation</h3>
             <ul class="prep">
-              <li id="pvLic"><i class="led"></i><span>Licence</span><em></em></li>
-              <li id="pvChrome"><i class="led"></i><span>Chrome</span><em></em></li>
+              <li id="pvLic"><i class="led"></i><span>Jeton</span><em></em></li>
+              <li id="pvChrome"><i class="led"></i><span id="pvChromeT">Navigateur</span><em></em></li>
               <li id="pvPr"><i class="led"></i><span>PR.SOCIAL</span><em></em></li>
               <li id="pvIg"><i class="led"></i><span>Instagram</span><em></em></li>
             </ul>
@@ -69,7 +80,7 @@
               <button id="bAttach" class="btn" title="Se connecter à un Chrome déjà ouvert avec le mode bot">Connecter</button>
               <button id="bShowChrome" class="btn" title="Ramener la fenêtre Chrome devant">Afficher Chrome</button>
             </div>
-            <p id="chromeMsg" class="hint">Cliquez sur « Ouvrir Chrome », connectez-vous à PR.SOCIAL (et validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».</p>
+            <p id="chromeMsg" class="hint"></p>
           </div>
 
           <div id="cfBanner" class="alert" hidden><b>Cloudflare</b><span id="cfText"></span></div>
@@ -89,6 +100,7 @@
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>TikTok</span><em>non géré sur PC</em></label>
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>X (Twitter)</span><em>non géré sur PC</em></label>
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>Facebook</span><em>non géré sur PC</em></label>
+              <label class="ch off soon"><input type="checkbox" disabled><i class="led"></i><span>TurboAbonnés</span><em>bientôt disponible</em></label>
             </div>
             <div class="vu" aria-label="Activité"><label>ACTIVITÉ</label><div class="meter" id="vuL"></div><div class="meter" id="vuR"></div></div>
           </div>
@@ -99,14 +111,21 @@
             <div class="sh">
               <button id="tPr" class="tab on">PR.SOCIAL</button>
               <button id="tIg" class="tab">Instagram</button>
+              <span id="embedBar" class="nvbar" hidden>
+                <button id="nvBack" class="tab ic" title="Page précédente" aria-label="Page précédente"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+                <button id="nvFwd" class="tab ic" title="Page suivante" aria-label="Page suivante"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+                <button id="nvReload" class="tab ic" title="Recharger la page" aria-label="Recharger"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.4-5.7M20 4v5h-5"/></svg></button>
+                <span id="nvUrl" class="nvurl" title="">—</span>
+              </span>
               <span class="sp"></span>
               <span id="pvNote" class="hint">Aperçu en direct</span>
               <button id="bMax" class="tab ic" title="Agrandir l'aperçu dans la fenêtre (Échap pour revenir)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span id="bMaxT">Agrandir</span></button>
               <button id="bFull" class="tab ic" title="Plein écran (F11) : l'aperçu occupe tout l'écran"><svg viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3zM21 3h-7v2h5v5h2zM3 21h7v-2H5v-5H3zM21 21h-7v-2h5v-5h2z"/></svg><span id="bFullT">Plein écran</span></button>
             </div>
             <div id="stageBody" class="sb">
+              <div id="gridBox" class="gridbox" hidden></div>
               <img id="pvImg" alt="Aperçu de la page Chrome" hidden>
-              <div id="pvEmpty" class="empty"><img src="img/logo.png" alt=""><p>L'aperçu de Chrome apparaît ici<br>dès que le robot est connecté.</p></div>
+              <div id="pvEmpty" class="empty"><img src="img/logo.png" alt=""><p id="pvEmptyT">Le navigateur apparaît ici.</p></div>
             </div>
           </div>
           <div class="panel con">
@@ -118,7 +137,7 @@
 
       <!-- ================= RÉGLAGES ================= -->
       <section id="vSettings" class="view over" hidden>
-        <div class="vh"><h2>Réglages</h2><span class="sp"></span><button id="bReset" class="btn">Valeurs par défaut</button><button class="btn x" data-close>✕</button></div>
+        <div class="vh"><h2>Réglages <small id="setInst"></small></h2><span class="sp"></span><button id="bReset" class="btn">Valeurs par défaut</button><button class="btn x" data-close>✕</button></div>
         <div class="grid">
           <div class="panel">
             <h3>Vitesse du robot</h3>
@@ -151,7 +170,7 @@
           <div class="panel">
             <h3>Affichage et outils</h3>
             <label class="sw"><input type="checkbox" id="sCursor"><i></i><span>Curseur visible (le robot déplace un vrai curseur)</span></label>
-            <label class="sw"><input type="checkbox" id="sPreview"><i></i><span>Aperçu en direct de Chrome</span></label>
+            <label class="sw" id="swPreview"><input type="checkbox" id="sPreview"><i></i><span>Aperçu en direct (mode Chrome / Edge / Brave)</span></label>
             <label class="sw"><input type="checkbox" id="sNotif"><i></i><span>Notification à la fin</span></label>
             <label class="sw"><input type="checkbox" id="sTest"><i></i><span>Mode test : s'arrête avant « Vérifier » (rien n'est envoyé)</span></label>
             <h3 class="sub">Apparence</h3>
@@ -159,27 +178,33 @@
           </div>
 
           <div class="panel wide">
-            <h3>Navigateur <small>contre le blocage Cloudflare</small></h3>
-            <div class="seg" id="sMode"><button data-mode="chrome">Chrome / Edge réel (conseillé)</button><button data-mode="integrated">Fenêtre intégrée (secours)</button></div>
-            <p class="hint">Le mode Chrome pilote votre vrai navigateur dans un profil dédié : vous vous connectez et validez Cloudflare vous-même une seule fois, le robot se branche ensuite. La fenêtre intégrée est souvent bloquée par Cloudflare.</p>
-            <div class="fld"><label for="sPort">Port local (127.0.0.1)</label><input id="sPort" type="number" min="1024" max="65535"></div>
-            <div class="fld grow"><label for="sBrowser">Autre navigateur (chemin complet du .exe, vide = Chrome / Edge / Brave automatique)</label><input id="sBrowser" type="text" spellcheck="false" placeholder="C:\Program Files\...\chrome.exe"></div>
-            <div class="row"><button id="bQuitChrome" class="btn">Fermer Chrome</button><button id="bDisc" class="btn">Déconnecter</button></div>
+            <h3>Navigateur <small>où le robot travaille</small></h3>
+            <div class="seg" id="sMode"><button data-mode="embedded">Intégré (dans TurboPR)</button><button data-mode="chrome">Chrome / Edge / Brave (réel)</button></div>
+            <p id="sModeHint" class="hint"></p>
+            <div id="sChromeOpts">
+              <div class="fld"><label for="sBrowserKind">Navigateur à ouvrir</label>
+                <select id="sBrowserKind"><option value="auto">Automatique (Chrome, puis Edge, puis Brave)</option><option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="brave">Brave</option><option value="custom">Autre navigateur…</option></select></div>
+              <div class="fld grow" id="sBrowserRow"><label for="sBrowser">Chemin complet du .exe</label><input id="sBrowser" type="text" spellcheck="false" placeholder="C:\Program Files\...\chrome.exe"></div>
+              <div class="fld"><label for="sPort">Port local (127.0.0.1)</label><input id="sPort" type="number" min="1024" max="65535"></div>
+              <div class="row"><button id="bQuitChrome" class="btn">Fermer Chrome</button><button id="bDisc" class="btn">Déconnecter</button></div>
+            </div>
+            <p class="hint">Connexion Google ou extensions (bloqueur de pub, gestionnaire de mots de passe…) : utilisez le mode Chrome / Edge / Brave ; chaque navigateur de TurboPR y a son propre profil (ses propres connexions et extensions).</p>
+            <div class="row" id="rmRow" hidden><button id="bRemoveInst" class="btn">Supprimer ce navigateur</button></div>
           </div>
         </div>
       </section>
 
-      <!-- ================= LICENCE ================= -->
+      <!-- ================= JETON ================= -->
       <section id="vLicense" class="view over" hidden>
-        <div class="vh"><h2>Licence</h2><span class="sp"></span><button class="btn x" data-close>✕</button></div>
+        <div class="vh"><h2>Jeton</h2><span class="sp"></span><button class="btn x" data-close>✕</button></div>
         <div class="grid one">
           <div class="panel">
-            <div class="licst"><i class="led" id="lsLed"></i><div><b id="lsTitle">Licence requise</b><p id="lsText" class="hint"></p></div></div>
+            <div class="licst"><i class="led" id="lsLed"></i><div><b id="lsTitle">Jeton requis</b><p id="lsText" class="hint"></p></div></div>
             <div class="dev"><label>Code appareil de ce PC</label><div class="lcd wide"><div id="devCode" class="lv">TB-····-····</div></div><button id="bCopyDev" class="btn">Copier</button></div>
           </div>
           <div class="panel">
             <h3>Entrer le jeton</h3>
-            <p class="hint">Collez ici le jeton créé par l'administrateur (même application Admin et même format que l'APK). Un jeton est lié à un appareil : donnez à l'administrateur le code de CE PC (ci-dessus).</p>
+            <p class="hint">Collez ici le jeton créé dans l'application Admin de l'APK : l'administrateur de l'APK est aussi l'administrateur de ce logiciel. Un jeton est lié à un appareil : donnez-lui le code de CE PC (ci-dessus).</p>
             <textarea id="tokenBox" rows="3" spellcheck="false" placeholder="Collez le jeton…"></textarea>
             <div class="row"><button id="bPaste" class="btn">Coller</button><button id="bActivate" class="btn hot">Activer le jeton</button></div>
             <p id="tokenMsg" class="msg" role="status"></p>
@@ -189,6 +214,18 @@
             <p class="hint">Le message contient déjà le code appareil. WhatsApp ouvre la discussion avec le texte prêt ; Telegram ouvre le contact et le message est copié : il suffit de le coller.</p>
             <div class="row"><button id="bWa" class="btn wa">WhatsApp</button><button id="bTg" class="btn tg">Telegram</button></div>
             <p id="contactMsg" class="msg" role="status"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TURBOABONNES ================= -->
+      <section id="vTurbo" class="view over" hidden>
+        <div class="vh"><h2>TurboAbonnés</h2><span class="sp"></span><button class="btn x" data-close>✕</button></div>
+        <div class="grid one">
+          <div class="panel soonp">
+            <div class="soonbadge">BIENTÔT DISPONIBLE</div>
+            <h3>TurboAbonnés sur PC</h3>
+            <p class="hint">Le site TurboAbonnés sera pris en charge par TurboPR PC dans une prochaine version, avec le même jeton et les mêmes réglages. Pour l'instant, TurboPR PC travaille sur PR.SOCIAL (abonnements et J'aime Instagram).</p>
           </div>
         </div>
       </section>
@@ -216,7 +253,6 @@
 <script src="../core/bot.js"></script>
 <script src="../core/chrome-adapter.js"></script>
 <script src="../core/prefs.js"></script>
-<script src="adapter-electron.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
