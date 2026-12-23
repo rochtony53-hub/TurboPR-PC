@@ -156,9 +156,10 @@ pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow
 #nav { width: 80px; display: flex; flex-direction: column; gap: 9px; flex: none; }
 #main { flex: 1; min-width: 0; position: relative; }
 .view { position: absolute; inset: 0; overflow: auto; padding: 2px 6px 8px 2px; }
-#vBot { display: grid; grid-template-columns: minmax(310px, 410px) 1fr; gap: 12px; align-items: start; }
-#vBot .col-l, #vBot .col-r { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-#vBot .col-r { height: 100%; min-height: 0; }
+#vBot { display: grid; grid-template-columns: minmax(310px, 410px) 1fr; grid-template-rows: minmax(440px, 1fr); gap: 12px; align-items: stretch; }
+#vBot .col-l, #vBot .col-r { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+#vBot .col-l { overflow-y: auto; padding-right: 4px; }                /* la colonne de gauche défile toute seule : la scène et la console restent toujours dans la fenêtre */
+#vBot .col-r { height: 100%; }
 .over { background: var(--deco), var(--bg); background-attachment: fixed; z-index: 5; }
 
 .panel h3 { margin: 0 0 10px; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; text-transform: uppercase; color: var(--tx2); display: flex; align-items: baseline; gap: 8px; text-shadow: 0 1px 0 rgba(0,0,0,.45); }
@@ -180,15 +181,16 @@ pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow
 .meter i { background: var(--field); } .meter i.on { background: var(--ok); } .meter i.on.m { background: var(--warn); } .meter i.on.h { background: var(--bad); }
 
 /* ---------- scène : navigateur intégré (vue native posée sur #stageBody) ou aperçu ---------- */
-.stage { --pv: 10px; --ph: 10px; display: flex; flex-direction: column; flex: 1; min-height: 280px; }
-.sh { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; }
-.nvbar { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; margin-left: 6px; }
+.stage { --pv: 10px; --ph: 10px; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.sh { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; flex-wrap: wrap; }
+#siteSeg { display: inline-flex; gap: 6px; margin-right: 4px; } #siteSeg button { --pv: 5px; --ph: 10px; font-size: 11.5px; }
+.nvbar { display: flex; align-items: center; gap: 6px; flex: 1 1 260px; min-width: 240px; margin-left: 6px; }
 .nvbar:not([hidden]) ~ .sp { display: none; }
-.sb { flex: 1; position: relative; min-height: 200px; background: #05060A; outline: 2px solid var(--edgef); outline-offset: 0; }
+.sb { flex: 1; position: relative; min-height: 130px; background: #05060A; outline: 2px solid var(--edgef); outline-offset: 0; }
 .sb > img#pvImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #05060A; }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--tx3); text-align: center; gap: 10px; padding: 16px; }
 .empty img { width: 84px; height: 84px; border-radius: 22px; }
-.con { display: flex; flex-direction: column; max-height: 200px; min-height: 130px; }
+.con { display: flex; flex-direction: column; flex: none; height: clamp(96px, 22%, 190px); }
 .con pre { flex: 1; }
 
 /* ---------- plusieurs navigateurs (1 à 4) : barre des navigateurs + vue « Tous » ---------- */
@@ -208,7 +210,11 @@ pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow
 .gh .tab { --pv: 2px; --ph: 7px; --dd: 2px; --c: 9px; font-size: 10.5px; }
 .gh .tab.ic svg { width: 11px; height: 11px; }
 .gv { flex: 1; min-height: 0; background: #05060A; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--tx3); padding: 10px; font-size: 12px; }
-.stage.multi #tPr, .stage.multi #tIg, .stage.multi #embedBar { display: none; }
+.stage.multi #tPr, .stage.multi #tIg, .stage.multi #embedBar, .stage.multi #siteSeg { display: none; }
+.gf { display: flex; align-items: center; gap: 8px; padding: 4px 9px; background: var(--bar); font: 11px var(--mono); color: var(--tx2); min-height: 38px; }
+.gf .gl { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; word-break: break-word; line-height: 1.25; }
+.gf .gc { flex: none; font-weight: 800; color: var(--tx); white-space: nowrap; }
+.gh select { background: var(--field); color: var(--tx); border: 0; border-radius: 8px; font-size: 10.5px; padding: 3px 4px; max-width: 108px; }
 #rmRow { margin-top: 10px; }
 #app.maxed #instBar { display: none; }
 @media (max-width: 720px) { #instBar > .btn { --ph: 10px; } .gh .gs { display: none; } }
@@ -256,9 +262,10 @@ pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow
 
 /* ---------- fenêtres étroites ---------- */
 @media (max-width: 980px) {
-  #vBot { grid-template-columns: 1fr; }
+  #vBot { grid-template-columns: 1fr; grid-template-rows: none; align-items: start; }
+  #vBot .col-l { overflow: visible; padding-right: 0; }
   #vBot .col-l, #vBot .col-r { display: contents; }                 /* une seule colonne : la scène juste sous la séquence */
-  .pPrep { order: 1; } #cfBanner { order: 2; } .pSeq { order: 3; } .stage { order: 4; min-height: 320px; } .pRack { order: 5; } .con { order: 6; }
+  .pPrep { order: 1; } #cfBanner { order: 2; } .pSeq { order: 3; } .stage { order: 4; flex: none; height: 360px; } .pRack { order: 5; } .con { order: 6; height: 150px; }
   .lcds { order: 5; flex-basis: 100%; } .tools { margin-left: auto; }
 }
 @media (max-width: 720px) {

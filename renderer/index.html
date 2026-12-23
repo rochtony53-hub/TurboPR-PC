@@ -13,7 +13,7 @@
 
   <!-- ===== barre du haut : logo, transport, afficheurs LCD ===== -->
   <header id="top">
-    <div class="brand"><img src="img/logo-mark.png" alt="OneSpace"><div class="bt"><b>TurboPR</b><small>PC · PR.SOCIAL</small></div></div>
+    <div class="brand"><img src="img/logo-mark.png" alt="OneSpace"><div class="bt"><b>TurboPR</b><small>PC · PR.SOCIAL · TurboAbonnés</small></div></div>
 
     <div class="transport" role="group" aria-label="Commandes du robot">
       <button id="bStart" class="tp play" title="Démarrer le robot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg><span>Démarrer</span></button>
@@ -34,7 +34,7 @@
     </div>
   </header>
 
-  <!-- ===== navigateurs : 1 par défaut, jusqu'à 4 (chacun : son PR.SOCIAL, son Instagram, son robot, ses réglages ; un seul jeton) ===== -->
+  <!-- ===== navigateurs : 1 par défaut, jusqu'à 4 (chacun : son site (PR.SOCIAL ou TurboAbonnés), son Instagram, son robot, ses réglages ; un seul jeton) ===== -->
   <div id="instBar" aria-label="Navigateurs">
     <div id="instChips" class="chips" role="tablist"></div>
     <button id="bAddInst" class="btn" title="Ajouter un navigateur (4 au maximum)">+ Ajouter un navigateur</button>
@@ -60,7 +60,6 @@
       <button data-view="license"><svg viewBox="0 0 24 24"><path d="M8 11V8a4 4 0 018 0v3M6 11h12v9H6z"/></svg><span>Jeton</span></button>
       <button data-view="stats"><svg viewBox="0 0 24 24"><path d="M5 20V11M10 20V5M15 20V9M20 20V14"/></svg><span>Stats</span></button>
       <button data-view="log"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 11h14M5 16h9"/></svg><span>Journal</span></button>
-      <button data-view="turbo" class="soon" title="TurboAbonnés : bientôt disponible"><svg viewBox="0 0 24 24"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg><span>Turbo<br>Abonnés</span></button>
     </nav>
 
     <main id="main">
@@ -72,7 +71,7 @@
             <ul class="prep">
               <li id="pvLic"><i class="led"></i><span>Jeton</span><em></em></li>
               <li id="pvChrome"><i class="led"></i><span id="pvChromeT">Navigateur</span><em></em></li>
-              <li id="pvPr"><i class="led"></i><span>PR.SOCIAL</span><em></em></li>
+              <li id="pvPr"><i class="led"></i><span id="pvPrT">PR.SOCIAL</span><em></em></li>
               <li id="pvIg"><i class="led"></i><span>Instagram</span><em></em></li>
             </ul>
             <div class="row" id="chromeRow">
@@ -100,7 +99,7 @@
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>TikTok</span><em>non géré sur PC</em></label>
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>X (Twitter)</span><em>non géré sur PC</em></label>
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>Facebook</span><em>non géré sur PC</em></label>
-              <label class="ch off soon"><input type="checkbox" disabled><i class="led"></i><span>TurboAbonnés</span><em>bientôt disponible</em></label>
+              <div class="ch off site"><i class="led" data-s="ok"></i><span id="rkSiteT">Site : PR.SOCIAL</span><em>choisi au-dessus de la scène</em></div>
             </div>
             <div class="vu" aria-label="Activité"><label>ACTIVITÉ</label><div class="meter" id="vuL"></div><div class="meter" id="vuR"></div></div>
           </div>
@@ -109,7 +108,8 @@
         <div class="col-r">
           <div class="stage panel">
             <div class="sh">
-              <button id="tPr" class="tab on">PR.SOCIAL</button>
+              <span class="seg" id="siteSeg" role="group" aria-label="Site des tâches de ce navigateur"><button data-site="pr" title="Ce navigateur travaille sur PR.SOCIAL">PR.SOCIAL</button><button data-site="turbo" title="Ce navigateur travaille sur TurboAbonnés">TurboAbonnés</button></span>
+              <button id="tPr" class="tab on">Tâches</button>
               <button id="tIg" class="tab">Instagram</button>
               <span id="embedBar" class="nvbar" hidden>
                 <button id="nvBack" class="tab ic" title="Page précédente" aria-label="Page précédente"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -214,18 +214,6 @@
             <p class="hint">Le message contient déjà le code appareil. WhatsApp ouvre la discussion avec le texte prêt ; Telegram ouvre le contact et le message est copié : il suffit de le coller.</p>
             <div class="row"><button id="bWa" class="btn wa">WhatsApp</button><button id="bTg" class="btn tg">Telegram</button></div>
             <p id="contactMsg" class="msg" role="status"></p>
-          </div>
-        </div>
-      </section>
-
-      <!-- ================= TURBOABONNES ================= -->
-      <section id="vTurbo" class="view over" hidden>
-        <div class="vh"><h2>TurboAbonnés</h2><span class="sp"></span><button class="btn x" data-close>✕</button></div>
-        <div class="grid one">
-          <div class="panel soonp">
-            <div class="soonbadge">BIENTÔT DISPONIBLE</div>
-            <h3>TurboAbonnés sur PC</h3>
-            <p class="hint">Le site TurboAbonnés sera pris en charge par TurboPR PC dans une prochaine version, avec le même jeton et les mêmes réglages. Pour l'instant, TurboPR PC travaille sur PR.SOCIAL (abonnements et J'aime Instagram).</p>
           </div>
         </div>
       </section>

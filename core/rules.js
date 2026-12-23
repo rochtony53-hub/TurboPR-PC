@@ -56,7 +56,12 @@
   function isNoCaptureNeeded(t) { return t.includes('aucune capture') && t.includes('cessaire'); }
   function isProofAdd(t) { return t.includes('ajouter une capture') || t.includes('ajoutez une capture'); }
   function isPageInfo(t) { return /^\d+\s*[\u2013\u2014-]\s*\d+\s+sur\s+\d+.*/.test(t); }
-  function isStartedBadge(t) { return t === 'en cours' || t === 'in progress' || t === 'commencée' || t === 'commencee'; }
+  /** Badge « En cours » (PR.SOCIAL) ou « En cours · 13:49 » / « Commencée 14:46 » (TurboAbonnes). */
+  function isStartedBadge(t) { return t === 'en cours' || t === 'in progress' || /^en cours\s*[\u00b7\u2022|-]\s*\d{1,2}:\d{2}/.test(t) || /^commenc[ée]e(\s|$)/.test(t) && t.length <= 24; }
+  /** « Compte » / « Depuis le compte » : le @pseudo qui suit est le compte de l'UTILISATEUR (pas la cible de la tache). */
+  function isOwnAccountLabel(t) { return t.length <= 30 && /^(depuis le |from the |from )?(compte|account)(\s|:|$)/.test(t); }
+  /** Bouton « Afficher d'autres tâches » (fenetre PR.SOCIAL « vos abonnements sont en cours de vérification »). */
+  function isShowOther(t) { return t.length <= 40 && (t.startsWith("afficher d'autres tâches") || t.startsWith("afficher d'autres taches") || t.startsWith("voir d'autres tâches") || t.startsWith("voir d'autres taches")); }
   function isEndOfList(t) { return t.startsWith('fin de la liste'); }
   function isHistoryMarker(t) {
     return t === 'approuvées' || t === 'refusées' || t.startsWith('gagné :') || t.startsWith('gagné:') || t === '7 derniers jours' ||
@@ -89,21 +94,30 @@
 
   // ---- Liste ----
   /** Decoupe « Abonnement sur Instagram [@handle] » : {kind, net, rest} ou null. */
-  var TITLE_RE = /^(abonnement|j'aime|commentaire|partage|vues?|visite|suivez|abonnez|aimez|like|follow|subscription|comment)(?:\s+[a-z\u00e0-\u00ff']+){0,2}?\s+(?:sur|on)\s+(tik tok|[a-z0-9.+_-]+)(.*)$/;
+  var TITLE_RE = /^(abonnement|j'aime|commentaire|partage|vues?|visite|suivez|abonnez|aimez|like|follow|subscription|comment|s'abonner|liker|suivre|commenter|aimer|partager)(?:\s+[a-z\u00e0-\u00ff']+){0,2}?\s+(?:sur|on)\s+(tik tok|[a-z0-9.+_-]+)(.*)$/;
   function splitTitle(t) {
     var m = TITLE_RE.exec(t);
     return m ? { word: m[1], net: m[2].replace(' ', ''), rest: m[3].trim() } : null;
   }
   /** Titre d'une ligne / d'une fenetre (« Abonnement sur Instagram », eventuellement suivi de « @handle ») ; PAS une ligne composite (places, prix). */
   function isTaskTitle(t) {
-    if (t.length > 60) return false;
+    if (t.length > 110) return false;
     var m = splitTitle(t);
-    return !!m && (m.rest === '' || /^@[a-z0-9_.]+$/.test(m.rest));
+    if (!m) return false;
+    if (t.length <= 60 && (m.rest === '' || /^@[a-z0-9_.]+$/.test(m.rest))) return true;
+    return isRowTail(m.rest);                                // ligne TurboAbonnes entiere (cliquable) : « S'abonner sur Instagram Profil · 514 restantes 0,0022 € »
+  }
+  /** Fin d'une ligne composite : « Profil · 514 restantes 0,0022 € » (places restantes et / ou prix). */
+  function isRowTail(rest) {
+    rest = String(rest || '').trim();
+    if (!rest || rest.length > 70) return false;
+    return /^(@[a-z0-9_.]+\s+)?((profil|publication|post|reel|vid[ée]o|compte)\b[^|]*)?(\d+[\s\u00a0\u202f]*restantes?|\d+[\s\u00a0\u202f]*(left|remaining)|places\s*:\s*\d+)?[^|]*?(\d+(?:[.,]\d+)?\s*[$€])?$/.test(rest) &&
+      (isPrPlaces(rest) || /\d(?:[.,]\d+)?\s*[$€]/.test(rest));
   }
   function titleNet(t) { var m = splitTitle(t); return m ? m.net : ''; }
   function titleKind(t) {
-    if (t.startsWith('abonnement') || t.startsWith('suivez') || t.startsWith('abonnez') || t.startsWith('follow') || t.startsWith('subscription')) return 1;
-    if (t.startsWith("j'aime") || t.startsWith('aimez') || t.startsWith('like')) return 2;
+    if (t.startsWith('abonnement') || t.startsWith('suivez') || t.startsWith('abonnez') || t.startsWith('follow') || t.startsWith('subscription') || t.startsWith("s'abonner") || t.startsWith('suivre')) return 1;
+    if (t.startsWith("j'aime") || t.startsWith('aimez') || t.startsWith('like') || t.startsWith('liker') || t.startsWith('aimer')) return 2;
     if (t.startsWith('commentaire') || t.startsWith('comment')) return 3;
     return 0;
   }
@@ -136,6 +150,8 @@
     return t === 'suivre' || t === 'follow' || t === 'suivre en retour' || t === 'follow back' || t === "s'abonner" ||
       t === 'seguir' || t === 'seguir también' || t === 'seguir de volta' || t === 'segui' || t === 'folgen' || t === 'zurückfolgen';
   }
+  /** Fenetre Instagram a refuser sans risque (notifications, enregistrement des identifiants...). */
+  function isIgDismiss(t) { return t === 'pas maintenant' || t === 'not now' || t === 'plus tard'; }
   function isSubscribeWord(t) { return t === "s'abonner"; }
   function isFollowedText(t) {
     return t === 'suivi(e)' || t === 'suivi' || t === 'abonné(e)' || t === 'abonné' || t === 'following' || t === 'demande envoyée' || t === 'demandé' ||
@@ -199,6 +215,6 @@
     igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
     isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
     isHistoryMarker, isTasksTab, isGagnerNav, isMesTachesNav, isWorkTop, historyScore, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker,
-    isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage
+    isIgDismiss, isOwnAccountLabel, isShowOther, isRowTail, isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage
   };
 });

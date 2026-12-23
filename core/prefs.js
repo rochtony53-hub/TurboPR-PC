@@ -23,8 +23,16 @@
     port: 9223,              // port de debogage local (127.0.0.1)
     browserPath: '',         // chemin d'un autre navigateur (vide = Chrome / Edge / Brave auto)
     skin: 'pro',             // 'pro' | 'gamer'
-    autoConnect: true        // reconnecter a Chrome au demarrage si deja ouvert
+    autoConnect: true,       // reconnecter a Chrome au demarrage si deja ouvert
+    site: 'pr'               // site des taches de CE navigateur : 'pr' (PR.SOCIAL) | 'turbo' (TurboAbonnes)
   };
+
+  /** Les deux sites de taches (meme robot, memes reglages ; chaque navigateur choisit le sien). */
+  var SITES = {
+    pr: { key: 'pr', name: 'PR.SOCIAL', short: 'PR', url: 'https://pr.social/tasks', host: 'pr.social' },
+    turbo: { key: 'turbo', name: 'TurboAbonn\u00e9s', short: 'TA', url: 'https://app.turboabonnes.com/tasks', host: 'turboabonnes.com' }
+  };
+  function siteOf(p) { return SITES[p && p.site === 'turbo' ? 'turbo' : 'pr']; }
 
   var SPEED_NAMES = ['Prudent', 'Normal', 'Rapide', 'Turbo', 'Ultra Pro'];
   var SPEED_FACTORS = [0.65, 1.0, 1.5, 2.2, 3.0];
@@ -59,13 +67,16 @@
     r.browserPath = typeof o.browserPath === 'string' ? o.browserPath.replace(/[\r\n"]/g, '').trim().slice(0, 400) : '';
     r.skin = o.skin === 'gamer' ? 'gamer' : 'pro';
     r.autoConnect = bool(o.autoConnect, D.autoConnect);
+    r.site = o.site === 'turbo' ? 'turbo' : 'pr';
     return r;
   }
 
   /** Options du robot a partir des reglages (follow / like = reseau Instagram actif ET type coche). */
   function botOptions(p, dayDone) {
     p = normalize(p);
+    var site = siteOf(p);
     return {
+      siteName: site.name, prUrl: site.url, prHost: site.host,
       follow: p.netIg && p.kindFollow, like: p.netIg && p.kindLike,
       speed: speedMult(p.speed), minGap: p.minGap, maxGap: p.maxGap,
       pauseEvery: p.pauseEvery, pauseMin: p.pauseMin, pauseMax: p.pauseMax,
@@ -168,5 +179,5 @@
   };
 
   return { DEFAULTS: DEFAULTS, SPEED_NAMES: SPEED_NAMES, speedFactor: speedFactor, speedName: speedName, speedMult: speedMult,
-    normalize: normalize, botOptions: botOptions, Store: Store, Stats: Stats, ST: ST, dayKey: dayKey, MemStorage: MemStorage };
+    SITES: SITES, siteOf: siteOf, normalize: normalize, botOptions: botOptions, Store: Store, Stats: Stats, ST: ST, dayKey: dayKey, MemStorage: MemStorage };
 });

@@ -1,9 +1,9 @@
-# TurboPR PC (version Windows) — 0.3.1
+# TurboPR PC (version Windows) — 0.4.0
 
-Robot de bureau pour **PR.SOCIAL** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
+Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
-> **v0.3.1 — non testé sur un vrai Windows, dans un vrai Electron, ni sur le vrai PR.SOCIAL / Instagram** (rien de tout cela n'est joignable depuis l'environnement où il a été écrit).
+> **v0.4.0 — non testé sur un vrai Windows, dans un vrai Electron, ni sur le vrai PR.SOCIAL / Instagram** (rien de tout cela n'est joignable depuis l'environnement où il a été écrit).
 > Ce qui a été testé : le « cerveau » (`core/`), le jeton (jetons créés par le vrai code Java de TurboBot, clé de TEST), le pilotage d'un **vrai Chromium** contre de **faux** sites dessinés d'après vos captures,
 > l'interface (vraie page, faux pont `window.prbot`), `main.js` / `preload.js` (faux module `electron` + vrai Chromium) et l'embarquement des vues (fausses `WebContentsView` portées par un vrai Chromium). Voir « Tests ».
 
@@ -13,7 +13,7 @@ mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION �
 - **Chrome / Edge / Brave** (au choix, ou « Autre navigateur » + chemin) : le robot pilote le vrai navigateur dans un profil à part (`%APPDATA%\TurboPR PC\chrome-profile`, `chrome-profile-2`…), port local `127.0.0.1:9223` (+1 par navigateur). **C'est le seul mode qui permet la connexion Google et les extensions** (Google refuse la connexion dans un navigateur intégré, et Electron ne charge pas les extensions Chrome) ; vous y installez vos extensions et vous connectez à Google normalement.
 
 ## Plusieurs navigateurs (1 par défaut, 4 au maximum)
-- Au départ **1 navigateur**. Bouton **« + Ajouter un navigateur »** (jusqu'à 4). Chacun a **son PR.SOCIAL et son Instagram**, sa session / son profil, **son propre robot** (même fonctionnement), **ses propres réglages** et ses statistiques ; un nouveau navigateur démarre avec les réglages du 1er puis devient indépendant.
+- Au départ **1 navigateur**. Bouton **« + Ajouter un navigateur »** (jusqu'à 4). Chacun a **son site (PR.SOCIAL ou TurboAbonnés) et son Instagram**, sa session / son profil, **son propre robot** (même fonctionnement), **ses propres réglages** et ses statistiques ; un nouveau navigateur démarre avec les réglages du 1er puis devient indépendant.
 - **Un seul jeton** pour tout le logiciel.
 - Vue **« Un seul »** (navigateur sélectionné) ou **« Tous (2×2) »** : tous visibles en même temps, chacun avec son en-tête (voyant, état, PR / IG, ▶ / ■). **Tout démarrer / Tout arrêter** pour les robots.
 - Chaque navigateur peut être en mode intégré ou Chrome / Edge / Brave. **Supprimer ce navigateur** (Réglages) : seulement le dernier, jamais le 1er.
@@ -30,7 +30,20 @@ Le logiciel PC n'a **pas de licence** : seulement des **jetons** `TB…` signés
 ## Navigation sur PR.SOCIAL
 Dans le menu latéral, **« Gagner » n'est qu'un titre** (texte, pas un bouton) : le bouton est **« Tâches »**, juste en dessous (jamais le « Travailler / TÂCHE » du haut). **Le robot ne travaille que lorsque « Tâches » est ORANGE** dans le menu : s'il ne l'est pas, il l'appuie d'abord (3 essais ; si l'orange n'est jamais détecté il continue quand même et réessaie 2 minutes plus tard). Quand il n'y a plus de tâche : bouton du bas **« Mes tâches »** (libellé premium) puis bouton **« Tâches »**, puis il fait défiler la liste en boucle. **S'il ne reconnaît pas la page, il ne s'arrête jamais** : il appuie « Tâches » du menu, puis essaie d'autres moyens (actualisation…) sans fin, jusqu'à ce que vous l'arrêtiez.
 Instagram : **« S'abonner »** n'est jamais cliqué s'il existe un bouton « Suivre » simple sur la page.
-**TurboAbonnés** : « bientôt disponible » (entrée du menu, canal grisé, page dédiée).
+
+## TurboAbonnés (0.4.0)
+Chaque navigateur de TurboPR choisit **son site** : boutons **PR.SOCIAL / TurboAbonnés** au-dessus de la scène (ou la liste déroulante de sa case en vue « Tous »). Même robot, mêmes réglages, mêmes connexions conservées ; le site se change robot arrêté.
+- Mêmes étapes : menu **Tâches** (sous le titre « Gagner ») → ligne (« S'abonner / Liker sur Instagram · Profil · N restantes · 0,0022 € ») → **Commencer** → lien Instagram (texte, icône ↗ ou « Copier ») → Suivre / cœur → **Vérifier mon abonnement / mon like** → **Tâche suivante →**.
+- « Commencer » et « Vérifier » sous la ligne de flottaison : le robot **fait défiler** la fiche (bas puis haut) jusqu'à les trouver.
+- Le « **Compte @…** » / « Depuis le compte @… » est **votre** compte : jamais pris pour la cible.
+- **Menu sélectionné** : « Tâches » doit être l'élément sélectionné du menu (orange / dégradé orange→rouge sur PR.SOCIAL ; fond plus clair + barre violette sur TurboAbonnés ; ou classe / aria « actif »). Sinon, sur une page inconnue ou « Mes tâches », le robot appuie « Tâches » d'abord. Une ligne seulement survolée par la souris n'est pas « sélectionnée ».
+- PR.SOCIAL : la fenêtre « Vos abonnements sont en cours de vérification » → bouton **Afficher d'autres tâches**, la ligne est ignorée.
+- Instagram : le cœur est cherché dans la barre d'actions **et** dans la colonne de droite d'un reel (bouton « icône + compteur » compris) ; s'il n'est pas visible : fenêtre « Pas maintenant » fermée, Échap, défilement bas / haut (pas sur un reel), et le Journal liste les éléments « J'aime » vus (à m'envoyer si le cœur n'est toujours pas trouvé).
+- **Jamais** « Le lien ne marche pas », jamais « Déconnexion ».
+- **Non testé sur le vrai TurboAbonnés** : le faux site (`tests/mock/turbo.js`) est dessiné d'après vos captures.
+
+## Affichage : rien ne déborde
+La vue native du navigateur intégré est **coupée à la partie visible** de la scène (fenêtre et zones qui défilent) : elle ne recouvre plus jamais la console / le journal, même fenêtre réduite. Dans la colonne de gauche, seul le contenu défile ; la scène et la console restent dans la fenêtre. En vue **« Tous (2×2) »**, chaque case a son pied (dernières lignes du journal + compteurs).
 
 ## Interface
 Style « argile 3D » de l'APK : pièces arrondies, dégradé aux couleurs du logo One Space (orange → rouge → rose ; violet en mode Gamer), net à toutes les tailles (CSS, sans flou ni image étirée). Apparences **Pro** / **Gamer**.
@@ -52,7 +65,7 @@ Interdits : **jamais** « Le lien ne fonctionne pas », jamais de déconnexion, 
 
 ## Construire l'installateur (GitHub Actions, depuis Termux)
 ```
-cd ~/TurboPR-PC && git add -A && git commit -m "TurboPR PC 0.3.1" && git push
+cd ~/TurboPR-PC && git add -A && git commit -m "TurboPR PC 0.4.0" && git push
 gh run watch
 rm -rf ~/tmp-exe && gh run download -n prbot-pc-win -D ~/tmp-exe
 ```

@@ -21,7 +21,9 @@ try {
 
 // ---- constantes (les memes contacts que l'APK)
 const PR_URL = 'https://pr.social/tasks';
+const TB_URL = 'https://app.turboabonnes.com/tasks';           // TurboAbonnes : meme robot, chaque navigateur choisit son site
 const IG_URL = 'https://www.instagram.com/';
+const siteUrl = s => (s === 'turbo' ? TB_URL : PR_URL);
 const WA_NUMBER = '261322064574';
 const TG_USER = 'afreebotelegram';
 const PRODUCT = 'TurboPR';
@@ -69,7 +71,7 @@ function cfgOf(c) {
   const browser = c.browser === 'custom' || BROWSERS.indexOf(c.browser) >= 0 ? c.browser : 'auto';
   if (browser !== 'custom' && c.browser !== undefined) custom = '';                                                        // un chemin n'est utilise que pour « Autre navigateur »
   const prefer = BROWSERS.indexOf(browser) >= 0 ? browser : '';
-  return { port, custom, prefer, mode: c.mode === 'chrome' ? 'chrome' : 'embedded' };
+  return { port, custom, prefer, mode: c.mode === 'chrome' ? 'chrome' : 'embedded', site: c.site === 'turbo' ? 'turbo' : 'pr' };
 }
 const idOf = v => { const id = String(v === undefined || v === null ? '1' : v); if (IDS.indexOf(id) < 0) throw new Error('navigateur inconnu'); return id; };
 function manager(c) {
@@ -83,16 +85,17 @@ function manager(c) {
     mgrKeys[id] = key;
     const log = m => toRenderer('chrome:log', id, m), gate = () => lic.gateMessage();
     if (emb) {
-      mgr = new EmbeddedManager({ electron: { WebContentsView, session }, getWindow: () => win, prUrl: PR_URL, igUrl: IG_URL, parts: partsOf(id),
+      mgr = new EmbeddedManager({ electron: { WebContentsView, session }, getWindow: () => win, prUrl: siteUrl(cfg.site), igUrl: IG_URL, parts: partsOf(id),
         log, gate, version: process.versions.chrome || '' });
       mgr.on('state', s => toRenderer('embed:state', id, s));
       const pl = pendingLayouts[id]; if (pl) mgr.layout(pl.rect, pl.show);
     } else {
-      mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, prefer: cfg.prefer, profileDir: profileOf(id), prUrl: PR_URL, igUrl: IG_URL, log, gate });
+      mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, prefer: cfg.prefer, profileDir: profileOf(id), prUrl: siteUrl(cfg.site), prMatch: ['pr.social', 'turboabonnes.com'], igUrl: IG_URL, log, gate });
     }
     mgr.on('disconnected', () => toRenderer('chrome:disconnected', id));
     mgrs[id] = mgr;
   }
+  if (c && c.site && mgr.o) mgr.o.prUrl = siteUrl(cfg.site);             // « Accueil » et les onglets crees ensuite suivent le site choisi
   return mgr;
 }
 const need = id => { const m = mgrs[idOf(id)]; if (!m) throw new Error('Le navigateur n’est pas connecté : cliquez sur « Ouvrir le navigateur »'); return m; };
@@ -105,6 +108,16 @@ h('chrome:send', async (id, tab, method, params, timeoutMs) => {
   if (tab !== 'pr' && tab !== 'ig') throw new Error('onglet inconnu');
   if (typeof method !== 'string' || !/^[A-Z][A-Za-z]+\.[a-zA-Z]+$/.test(method)) throw new Error('commande refusée');
   return need(id).send(tab, method, params || {}, timeoutMs);
+});
+h('site:set', async (id, site) => {                      // change de site (PR.SOCIAL <-> TurboAbonnes) : le 1er onglet navigue vers l'autre site (memes connexions, memes reglages)
+  id = idOf(id); const url = siteUrl(site === 'turbo' ? 'turbo' : 'pr'), m = mgrs[id];
+  if (!m) return false;
+  m.o.prUrl = url;
+  if (m.isConnected()) {
+    if (m instanceof EmbeddedManager) m.nav('pr', 'home');
+    else await m.send('pr', 'Page.navigate', { url });
+  }
+  return true;
 });
 h('chrome:probe', async (id, tab) => need(id).probe(tabOf(tab)));
 h('chrome:activate', async (id, tab) => need(id).activate(tabOf(tab)));
@@ -179,4 +192,4 @@ function start() {
 }
 start();
 
-module.exports = { PR_URL, IG_URL, WA_NUMBER, TG_USER, IDS, partsOf, cfgOf, requestMessage };
+module.exports = { PR_URL, TB_URL, IG_URL, WA_NUMBER, TG_USER, IDS, partsOf, cfgOf, requestMessage };

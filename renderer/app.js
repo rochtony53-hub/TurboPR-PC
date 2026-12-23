@@ -2,7 +2,7 @@
  * Le « cerveau » (core/bot.js) tourne ici et pilote le navigateur par IPC -> processus principal -> DevTools :
  *   - navigateur INTÉGRÉ (par défaut) : deux vues Chromium posées par le processus principal à la place de la scène (#stageBody) ;
  *   - ou Chrome / Edge / Brave réel (au choix, dans Réglages › Navigateur : connexion Google, extensions...).
- * PLUSIEURS NAVIGATEURS (1 par défaut, 4 au maximum) : chacun a son PR.SOCIAL, son Instagram, son profil / ses connexions, son robot (Bot),
+ * PLUSIEURS NAVIGATEURS (1 par défaut, 4 au maximum) : chacun a son site de tâches (PR.SOCIAL ou TurboAbonnés, au choix), son Instagram, son profil / ses connexions, son robot (Bot),
  * ses réglages et ses statistiques. Un seul jeton pour tout le logiciel. */
 (function () {
   'use strict';
@@ -48,11 +48,13 @@
   var KIND = { auto: 'le navigateur', chrome: 'Chrome', edge: 'Edge', brave: 'Brave', custom: 'le navigateur' };
   function isEmb() { return I().isEmb(); }
   function bName(inst) { inst = inst || I(); return inst.isEmb() ? 'le navigateur' : (KIND[inst.P().browser] || 'le navigateur'); }
+  function siteOf(inst) { return Pf.siteOf((inst || I()).P()); }
   function hint(inst) {
     inst = inst || I();
+    var sn = siteOf(inst).name;
     return inst.isEmb()
-      ? 'Connectez-vous à PR.SOCIAL puis à Instagram dans la fenêtre ci-dessous (si Cloudflare demande une vérification, validez-la vous-même), ensuite « Démarrer ».'
-      : 'Cliquez sur « Ouvrir ' + bName(inst) + ' », connectez-vous à PR.SOCIAL (et validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».';
+      ? 'Connectez-vous à ' + sn + ' puis à Instagram dans la fenêtre ci-dessous (si Cloudflare demande une vérification, validez-la vous-même), ensuite « Démarrer ».'
+      : 'Cliquez sur « Ouvrir ' + bName(inst) + ' », connectez-vous à ' + sn + ' (et validez Cloudflare si demandé) puis à Instagram, ensuite « Démarrer ».';
   }
   var licInfo = null, view0 = 'bot';
 
@@ -65,7 +67,7 @@
   function say(id, text, cls) { var e = $(id); e.textContent = text || ''; e.className = (e.className.replace(/\b(ok|bad)\b/g, '').trim() + (cls ? ' ' + cls : '')).trim(); }
 
   // ================================================================ navigation
-  var VIEWS = { bot: null, settings: 'vSettings', license: 'vLicense', turbo: 'vTurbo', stats: 'vStats', log: 'vLog' };
+  var VIEWS = { bot: null, settings: 'vSettings', license: 'vLicense', stats: 'vStats', log: 'vLog' };
   function showView(name) {
     view = name;
     Object.keys(VIEWS).forEach(function (k) { if (VIEWS[k]) $(VIEWS[k]).hidden = (k !== name); });
@@ -103,7 +105,7 @@
     $('sBrowser').value = p.browserPath; $('sBrowserKind').value = p.browser;
     $('setInst').textContent = G.count > 1 ? '· Navigateur ' + G.sel : '';
     $('rmRow').hidden = !(G.count > 1 && G.sel === String(G.count));
-    renderKnob();
+    renderKnob(); paintSite();
     Array.prototype.forEach.call(document.querySelectorAll('#sMode button'), function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === p.mode); });
     applyMode();
   }
@@ -127,7 +129,7 @@
   /** Réglages modifiés pendant que le robot tourne : appliqués tout de suite. */
   function applyLive(inst) {
     if (!runningOf(inst)) return;
-    var p = inst.P(), o = Pf.botOptions(p, 0); delete o.dayDone;
+    var p = inst.P(), o = Pf.botOptions(p, 0); delete o.dayDone; delete o.siteName; delete o.prUrl; delete o.prHost;      // le site ne change pas pendant la marche
     Object.keys(o).forEach(function (k) { inst.bot.o[k] = o[k]; });
     inst.bot.o.testMode = p.testMode;
     if (inst.adapter) inst.adapter.cursor = p.cursor;
@@ -187,7 +189,7 @@
     if (st.stats.skipped > inst.lastCounts.s) inst.stats.add(Pf.ST.SKIP, st.stats.skipped - inst.lastCounts.s);
     inst.lastCounts = { c: st.stats.cancelled, s: st.stats.skipped };
     if (st.journal.length !== inst.lastLogLen) { inst.activity = Math.min(1, inst.activity + 0.6); inst.lastLogLen = st.journal.length; }
-    if (isSel(inst)) paintDom(st);
+    if (isSel(inst)) { paintDom(st); paintSite(); }
     paintChips(); paintCells();
   }
   function paintDom(st) {
@@ -265,6 +267,25 @@
   $('bAllStart').onclick = function () { list().forEach(function (i) { start(i); }); };
   $('bAllStop').onclick = function () { list().forEach(function (i) { stopInst(i); }); };
 
+  // ================================================================ site de chaque navigateur : PR.SOCIAL ou TurboAbonnés (même robot, mêmes réglages)
+  function paintSite() {
+    var inst = I(), st = siteOf(inst), run = runningOf(inst);
+    Array.prototype.forEach.call($('siteSeg').children, function (b) { b.classList.toggle('on', b.getAttribute('data-site') === inst.P().site); b.disabled = run; });
+    $('tPr').textContent = 'Tâches'; $('tPr').title = 'Page des tâches de ' + st.name; $('rkSiteT').textContent = 'Site : ' + st.name; $('pvPrT').textContent = st.name;
+  }
+  function setSite(inst, site) {
+    if (site !== 'pr' && site !== 'turbo') return;
+    if (inst.P().site === site) return;
+    if (runningOf(inst)) { logLine('Arrêtez le robot avant de changer de site', inst); return; }
+    inst.store.set({ site: site });
+    inst.emb = { pr: null, ig: inst.emb.ig };
+    logLine('Site de ce navigateur : ' + siteOf(inst).name, inst);
+    if (api && api.chrome && api.chrome.site) api.chrome.site(inst.id, site).catch(function (e) { logLine('Changement de site : ' + e.message, inst); });
+    if (isSel(inst)) { paintSite(); say('chromeMsg', hint(inst)); paintPrep(); }
+    paintCells();
+  }
+  Array.prototype.forEach.call($('siteSeg').children, function (b) { b.onclick = function () { setSite(I(), b.getAttribute('data-site')); }; });
+
   // ================================================================ barre des navigateurs, vue « Tous »
   function chipLabel(inst) { return 'Navigateur ' + inst.id; }
   function paintChips() {
@@ -302,10 +323,11 @@
     list().forEach(function (inst) {
       var c = document.createElement('div'); c.className = 'gcell'; c.setAttribute('data-id', inst.id);
       c.innerHTML = '<div class="gh"><i class="led"></i><b></b><span class="gs"></span><span class="sp"></span>' +
-        '<button class="tab gt" data-t="pr">PR</button><button class="tab gt" data-t="ig">IG</button><button class="tab ic gplay" title="Démarrer ce robot" aria-label="Démarrer ce robot"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></button><button class="tab ic gstop" title="Arrêter ce robot" aria-label="Arrêter ce robot"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" fill="currentColor" stroke="none"/></svg></button></div><div class="gv"></div>';
+        '<select class="gsite" aria-label="Site de ce navigateur" title="Site de ce navigateur"><option value="pr">PR.SOCIAL</option><option value="turbo">TurboAbonnés</option></select><button class="tab gt" data-t="pr">PR</button><button class="tab gt" data-t="ig">IG</button><button class="tab ic gplay" title="Démarrer ce robot" aria-label="Démarrer ce robot"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></button><button class="tab ic gstop" title="Arrêter ce robot" aria-label="Arrêter ce robot"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" fill="currentColor" stroke="none"/></svg></button></div><div class="gv"></div><div class="gf"><span class="gl"></span><span class="gc"></span></div>';
       c.querySelector('b').textContent = chipLabel(inst);
       c.querySelector('b').onclick = function () { select(inst.id); };
       Array.prototype.forEach.call(c.querySelectorAll('.gt'), function (b) { b.onclick = function () { select(inst.id); pick(inst, b.getAttribute('data-t')); }; });
+      c.querySelector('.gsite').onchange = function () { setSite(inst, this.value); };
       c.querySelector('.gplay').onclick = function () { start(inst); };
       c.querySelector('.gstop').onclick = function () { stopInst(inst); };
       box.appendChild(c);
@@ -320,6 +342,11 @@
       c.classList.toggle('sel', isSel(inst));
       c.querySelector('.led').setAttribute('data-s', run ? (st && st.paused ? 'warn' : 'ok') : 'off');
       c.querySelector('.gs').textContent = st ? String(st.status || '').slice(0, 46) : '';
+      var gsel = c.querySelector('.gsite'); gsel.value = inst.P().site; gsel.disabled = run;
+      Array.prototype.forEach.call(c.querySelectorAll('.gt[data-t="pr"]'), function (b) { b.textContent = siteOf(inst).short; b.title = siteOf(inst).name; });
+      var jl = (inst.bot ? inst.bot.journal : inst.uiLog), cnt = st ? st.stats : null;
+      c.querySelector('.gl').textContent = jl.length ? jl.slice(-2).join('\n') : 'Prêt';
+      c.querySelector('.gc').textContent = (st ? '✔ ' + st.sessionDone : '✔ 0') + (cnt ? ' · ⤫ ' + (cnt.cancelled + cnt.skipped) : '') + ' · auj. ' + inst.stats.doneToday();
       c.querySelector('.gplay').disabled = run || inst.starting; c.querySelector('.gstop').disabled = !run;
       Array.prototype.forEach.call(c.querySelectorAll('.gt'), function (b) { b.classList.toggle('on', b.getAttribute('data-t') === inst.previewTab); });
       var gv = c.querySelector('.gv');
@@ -332,7 +359,7 @@
     if (IDS.indexOf(id) < 0 || id > String(G.count)) return;
     G.sel = id; saveG();
     var inst = I();
-    fillSettings(); paintPrep(); paintDay(); showStageTabs(inst);
+    fillSettings(); paintSite(); paintPrep(); paintDay(); showStageTabs(inst);
     paintDom(inst.last || IDLE);
     renderLogs(inst.bot ? inst.bot.journal.slice(-200) : inst.uiLog);
     paintChips(); paintCells(); paintNav(); updatePreviewBox(); syncLayout();
@@ -360,7 +387,7 @@
   Array.prototype.forEach.call($('viewSeg').children, function (b) { b.onclick = function () { G.grid = b.getAttribute('data-v') === 'grid' && G.count > 1; saveG(); renderInst(); syncLayout(); }; });
 
   // ================================================================ navigateur : intégré (par défaut) ou Chrome / Edge / Brave réel
-  function cfg(inst) { inst = inst || I(); var p = inst.P(); return { id: inst.id, port: p.port, browserPath: p.browserPath, mode: p.mode, browser: p.browser }; }
+  function cfg(inst) { inst = inst || I(); var p = inst.P(); return { id: inst.id, port: p.port, browserPath: p.browserPath, mode: p.mode, browser: p.browser, site: p.site }; }
 
   function applyMode() {
     var e = isEmb(), p = P();
@@ -369,7 +396,7 @@
     $('swPreview').hidden = e;
     $('bQuitChrome').textContent = 'Fermer ' + bName();
     $('sModeHint').textContent = e
-      ? 'Le robot travaille dans une fenêtre intégrée à TurboPR (aucun autre navigateur à ouvrir). Connectez-vous vous-même à PR.SOCIAL et à Instagram : si Cloudflare affiche une vérification, validez-la à la main. Si le site la refuse, ou pour vous connecter avec Google / utiliser des extensions, passez sur Chrome, Edge ou Brave.'
+      ? 'Le robot travaille dans une fenêtre intégrée à TurboPR (aucun autre navigateur à ouvrir). Connectez-vous vous-même à votre site de tâches (PR.SOCIAL ou TurboAbonnés) et à Instagram : si Cloudflare affiche une vérification, validez-la à la main. Si le site la refuse, ou pour vous connecter avec Google / utiliser des extensions, passez sur Chrome, Edge ou Brave.'
       : 'Le robot pilote le vrai navigateur que vous choisissez ci-dessous, dans un profil à part pour ce navigateur de TurboPR (vos connexions, vos comptes Google et vos extensions y sont conservés).';
     $('embedBar').hidden = !e || G.grid;
     $('pvEmptyT').textContent = e ? 'Le navigateur intégré s’ouvre ici…' : 'L’aperçu du navigateur apparaît ici dès que le robot est connecté.';
@@ -383,16 +410,27 @@
   // ---- navigateur intégré : la scène est un emplacement ; le processus principal y pose la vraie vue (Chromium) aux mêmes pixels
   var lastLay = {}, layQueued = false;
   function rectOf(el) { var r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; }
+  /** Partie VISIBLE d'un élément : coupée par la fenêtre et par chaque zone qui défile au-dessus de lui (la vue native ne doit jamais déborder sur la console / le journal). */
+  function visRect(el) {
+    var r = el.getBoundingClientRect(), l = r.left, t = r.top, rt = r.right, b = r.bottom;
+    for (var p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      var cs = window.getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') { var q = p.getBoundingClientRect(); l = Math.max(l, q.left); t = Math.max(t, q.top); rt = Math.min(rt, q.right); b = Math.min(b, q.bottom); }
+    }
+    l = Math.max(l, 0); t = Math.max(t, 0); rt = Math.min(rt, window.innerWidth); b = Math.min(b, window.innerHeight);
+    return { x: Math.round(l), y: Math.round(t), width: Math.max(0, Math.round(rt - l)), height: Math.max(0, Math.round(b - t)) };
+  }
   function syncLayout() {
     if (!api || !api.embed || layQueued) return;
     layQueued = true;
     var run = function () {
       layQueued = false;
-      var grid = !!G.grid && G.count > 1, sbr = rectOf($('stageBody'));
+      var grid = !!G.grid && G.count > 1, sbr = visRect($('stageBody'));
       list().forEach(function (inst) {
         var integ = inst.isEmb(), rect = sbr, show;
-        if (grid) { var gv = document.querySelector('.gcell[data-id="' + inst.id + '"] .gv'); if (gv) rect = rectOf(gv); show = integ && view === 'bot'; }
+        if (grid) { var gv = document.querySelector('.gcell[data-id="' + inst.id + '"] .gv'); if (gv) rect = visRect(gv); show = integ && view === 'bot'; }
         else show = integ && view === 'bot' && isSel(inst);
+        if (rect.width < 60 || rect.height < 40) show = false;                 // presque plus rien de visible (zone défilée hors écran) : la vue native se range hors de l'écran, le robot continue
         var key = integ + '|' + show + '|' + rect.x + '|' + rect.y + '|' + rect.width + '|' + rect.height;
         if (key === lastLay[inst.id]) return;
         lastLay[inst.id] = key;
@@ -401,6 +439,7 @@
     };
     if (window.requestAnimationFrame) window.requestAnimationFrame(run); else setTimeout(run, 16);
   }
+  document.addEventListener('scroll', syncLayout, true);                       // une zone défile : la vue native suit (et se coupe) au pixel près
   window.addEventListener('resize', syncLayout);
   if (window.ResizeObserver) new window.ResizeObserver(syncLayout).observe($('stageBody'));
   function shortUrl(u) { return String(u || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').slice(0, 70); }
@@ -487,13 +526,14 @@
     if (cf) return ['warn', 'Vérification Cloudflare : validez-la dans la page'];
     if (/\/(login|signin|connexion|accounts\/login)/i.test(t.url || '')) return ['warn', 'Connexion à faire dans la page'];
     var T = testOpts(inst);
-    if ((t.url || '').indexOf(k === 'pr' ? (T.prHost || 'pr.social') : (T.igHost || 'instagram.com')) < 0) return ['warn', 'Page : ' + (t.url || 'vide').slice(0, 40)];
+    if ((t.url || '').indexOf(k === 'pr' ? (T.prHost || siteOf(inst).host) : (T.igHost || 'instagram.com')) < 0) return ['warn', 'Page : ' + (t.url || 'vide').slice(0, 40)];
     return ['ok', 'Page ouverte'];
   }
   function setPrep(id, s, text) { var li = $(id); li.firstElementChild.setAttribute('data-s', s); li.lastElementChild.textContent = text || ''; }
   function paintPrep() {
     var inst = I(), p = inst.P(), e = inst.isEmb(), cs = inst.chromeSt, ok = !!(cs && cs.connected);
     setPrep('pvLic', licInfo ? (licInfo.active ? 'ok' : 'bad') : 'warn', licInfo ? (licInfo.active ? 'actif' : 'requis') : '…');
+    $('pvPrT').textContent = siteOf(inst).name;
     $('pvChromeT').textContent = e ? 'Navigateur intégré' : (p.browser === 'chrome' ? 'Chrome' : p.browser === 'edge' ? 'Edge' : p.browser === 'brave' ? 'Brave' : 'Navigateur');
     if (ok) {
       setPrep('pvChrome', 'ok', e ? 'prêt' : 'connecté · port ' + cs.port);

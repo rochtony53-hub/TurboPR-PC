@@ -9,7 +9,7 @@
   'use strict';
 
   function install() {
-    if (window.__prbot && window.__prbot.v === 6) return 'ok';
+    if (window.__prbot && window.__prbot.v === 7) return 'ok';
     var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, HEAD: 1, META: 1, LINK: 1, TITLE: 1, TEMPLATE: 1, BR: 1, HR: 1, PATH: 1, CIRCLE: 1, RECT: 1, LINE: 1,
       POLYLINE: 1, POLYGON: 1, G: 1, DEFS: 1, USE: 1, CLIPPATH: 1, ELLIPSE: 1, MASK: 1, IMG: 0 };
     var ROLES = { button: 1, link: 1, tab: 1, menuitem: 1, checkbox: 1, option: 1, switch: 1, radio: 1 };
@@ -38,7 +38,56 @@
       h = h * 60; if (h < 0) h += 360;
       return h >= 10 && h <= 44;
     }
-    /** Element « actif » du menu (pastille orange) : attribut ARIA / classe active, ou fond, texte, liseré, icone orange (l'element, 2 parents, icones). */
+    function rgbOf(c) {
+      var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\/\s]+([\d.]+))?/.exec(c || '');
+      return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+    }
+    /** Couleur « vive » (pas gris / noir / blanc) : barre violette du menu de TurboAbonnes par exemple. */
+    function isVivid(c) {
+      var o = rgbOf(c); if (!o || o.a < 0.25) return false;
+      var r = o.r / 255, g = o.g / 255, b = o.b / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      return mx >= 0.35 && mx > 0 && (mx - mn) / mx >= 0.4;
+    }
+    /** Fond « plein » (non transparent) ? */
+    function hasFill(c) { var o = rgbOf(c); return !!o && o.a >= 0.04; }
+    /** Degrade (linear-gradient...) contenant du orange ? (PR.SOCIAL : orange -> rouge) */
+    function orangeGradient(bi) {
+      if (!bi || bi.indexOf('gradient') < 0) return false;
+      var m = bi.match(/rgba?\([^)]*\)/g) || [];
+      for (var i = 0; i < m.length; i++) if (isOrange(m[i])) return true;
+      return false;
+    }
+    /** Barre verticale coloree (pseudo-element ::before / ::after etroit) ? */
+    function pseudoBar(n) {
+      var ps = ['::before', '::after'];
+      for (var i = 0; i < ps.length; i++) {
+        var pc;
+        try { pc = getComputedStyle(n, ps[i]); } catch (e) { continue; }
+        if (!pc || pc.content === 'none' || pc.content === 'normal' || pc.display === 'none') continue;
+        var w = parseFloat(pc.width), h = parseFloat(pc.height);
+        if (w > 0 && w <= 8 && h >= 8 && isVivid(pc.backgroundColor)) return true;
+      }
+      return false;
+    }
+    /** Seul element « plein » parmi ses freres de meme balise (ligne de menu surlignee, les autres sont transparentes) ? */
+    function onlyFilled(n) {
+      var par = n.parentElement;
+      if (!par || !hasFill(getComputedStyle(n).backgroundColor)) return false;
+      var r = n.getBoundingClientRect();
+      if (r.height > 80 || r.width > window.innerWidth * 0.4) return false;
+      var sib = 0;
+      for (var c = par.firstElementChild; c && sib < 30; c = c.nextElementSibling) {
+        if (c === n) continue;
+        if (c.tagName !== n.tagName) continue;
+        var cr = c.getBoundingClientRect();
+        if (cr.height < 1 || cr.height > 80) continue;
+        sib++;
+        if (hasFill(getComputedStyle(c).backgroundColor)) return false;
+      }
+      return sib >= 1;
+    }
+    /** Element « actif » du menu : attribut ARIA / classe active, ou fond (uni ou degrade), texte, liseré, icone orange ;
+     *  ou barre coloree a gauche ; ou ligne seule surlignee parmi ses soeurs (TurboAbonnes : fond plus clair + barre violette). */
     function activeOf(el) {
       var nodes = [el], p = el.parentElement, k;
       for (k = 0; k < 2 && p && p !== document.body; k++, p = p.parentElement) nodes.push(p);
@@ -50,10 +99,12 @@
         var cl = (n.getAttribute && n.getAttribute('class')) || '';
         if (/(^|[\s_-])(active|selected|current|is-active)($|[\s_-])/i.test(cl)) return true;
         var cs2 = getComputedStyle(n);
-        if (isOrange(cs2.backgroundColor) || isOrange(cs2.color)) return true;
-        if (parseFloat(cs2.borderLeftWidth) > 0 && isOrange(cs2.borderLeftColor)) return true;
+        if (isOrange(cs2.backgroundColor) || isOrange(cs2.color) || orangeGradient(cs2.backgroundImage)) return true;
+        if (parseFloat(cs2.borderLeftWidth) > 0 && (isOrange(cs2.borderLeftColor) || isVivid(cs2.borderLeftColor))) return true;
         if (parseFloat(cs2.borderBottomWidth) > 0 && isOrange(cs2.borderBottomColor)) return true;
-        if (n.namespaceURI === 'http://www.w3.org/2000/svg' && (isOrange(cs2.fill) || isOrange(cs2.stroke))) return true;
+        if (n.namespaceURI === 'http://www.w3.org/2000/svg') { if (isOrange(cs2.fill) || isOrange(cs2.stroke)) return true; continue; }
+        if (pseudoBar(n)) return true;
+        if (k < 3 && !(n.matches && n.matches(':hover')) && onlyFilled(n)) return true;      // (une ligne seulement SURVOLEE par la souris n'est pas « selectionnee »)
       }
       return false;
     }
@@ -103,6 +154,7 @@
         };
         if (flags.href) item.href = flags.href;
         if (flags.al) item.al = 1;
+        if (flags.ic) item.ic = 1;
         if (flags.clk && on && t.length <= 24 && (r.left < vw * 0.3 || r.top > vh * 0.78)) { try { if (activeOf(el)) item.act = 1; } catch (e) { /* ignore */ } }
         items.push(item);
       }
@@ -147,6 +199,18 @@
             full = full.slice(0, 200);
             emit(el, full, rect, { clk: true, dis: dis, href: href });
             if (full.length <= 40) shortClk.add(el);
+            // bouton « icone + compteur » (coeur d'un reel : « 1,2 k » sous l'icone) : l'etiquette de l'icone (J'aime / Commenter...) reste visible pour le robot
+            if (el.querySelector) {
+              var sv = el.querySelectorAll('svg[aria-label]');
+              for (var q0 = 0; q0 < sv.length && q0 < 3; q0++) {
+                var lab = squash(sv[q0].getAttribute('aria-label'));
+                if (lab && lab.toLowerCase() !== full.toLowerCase()) { var sr = sv[q0].getBoundingClientRect(); if (sr.width >= 1 && sr.height >= 1) emit(sv[q0], lab.slice(0, 120), sr, { clk: true, al: true, dis: dis }); }
+              }
+            }
+            continue;
+          }
+          if (el.querySelector && rect.width <= 72 && rect.height <= 72 && el.querySelector('svg')) {       // bouton-icone sans texte ni etiquette (ouvrir le lien...)
+            emit(el, '[icône]', rect, { clk: true, dis: dis, href: href, ic: true });
             continue;
           }
         }
@@ -237,7 +301,7 @@
     }
     function cursorHide() { try { if (cursorEl) { cursorEl.style.opacity = '0'; } curPos = null; } catch (e) { /* ignore */ } return true; }
 
-    window.__prbot = { v: 6, snap: snap, scrollBy: scrollBy, scrollInfo: scrollInfo, clickSynth: clickSynth, cursorMove: cursorMove, cursorClick: cursorClick, cursorHide: cursorHide };
+    window.__prbot = { v: 7, snap: snap, scrollBy: scrollBy, scrollInfo: scrollInfo, clickSynth: clickSynth, cursorMove: cursorMove, cursorClick: cursorClick, cursorHide: cursorHide };
     return 'ok';
   }
 

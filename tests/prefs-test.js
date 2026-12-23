@@ -97,5 +97,12 @@ t('purge a 60 jours', n <= 60, n);
   const b = new P.Store(m); t('puis le choix « Chrome / Edge » de l\'utilisateur est conserve', b.all().mode === 'chrome' && b.all().browser === 'edge' && b.all().rev === 3, b.all());
 })();
 
+// ---- site de chaque navigateur
+t('defaut : PR.SOCIAL', d.site === 'pr' && P.siteOf(d).name === 'PR.SOCIAL' && P.siteOf(d).host === 'pr.social');
+t('site turbo conserve, valeur inconnue -> PR.SOCIAL', P.normalize({ site: 'turbo' }).site === 'turbo' && P.normalize({ site: 'zzz' }).site === 'pr' && P.normalize({ site: 5 }).site === 'pr');
+const bTb = P.botOptions({ site: "turbo" }, 0), bp = P.botOptions({}, 0);
+t("botOptions turbo : nom, adresse, hote", bTb.siteName === "TurboAbonnés" && bTb.prUrl === 'https://app.turboabonnes.com/tasks' && bTb.prHost === 'turboabonnes.com', bTb);
+t('botOptions par defaut : PR.SOCIAL', bp.siteName === 'PR.SOCIAL' && bp.prUrl === 'https://pr.social/tasks' && bp.prHost === 'pr.social');
+{ const m = new P.MemStorage(), s1 = new P.Store(m); s1.set({ site: 'turbo' }); t('le site est memorise', new P.Store(m).all().site === 'turbo'); }
 console.log('prefs : ' + ok + ' ok / ' + ko + ' echec');
 process.exit(ko ? 1 : 0);

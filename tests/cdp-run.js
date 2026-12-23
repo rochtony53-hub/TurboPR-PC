@@ -253,6 +253,55 @@ const NARROW = { width: 900, height: 600 }, WIDE = { width: 1366, height: 768 };
     navForbidden(m); forbidden(m);
   } });
 
+  // ---- TurboAbonnés (faux site d'apres les captures : menu « Gagner / Tâches » surligné + barre violette, lignes composites, Commencer / Vérifier sous la ligne de flottaison, lien + icône ↗)
+  const TB = { tasks: [
+    { id: 1, kind: 'follow', net: 'instagram', handle: 'f1', places: 514, reward: 0.0022 },
+    { id: 2, kind: 'like', net: 'instagram', handle: 'l1', places: 39, reward: 0.0009, post: 'p1' },
+    { id: 3, kind: 'follow', net: 'tiktok', handle: 't1', places: 5, reward: 0.0030 }
+  ] };
+  const tbOpts = { siteName: 'TurboAbonnés' };
+  await scenario('TurboAbonnés : abonnement + J’aime, Commencer / Vérifier à faire défiler, lien par l’icône ↗, compte de l’utilisateur ignoré', { view: WIDE, cursor: false, mock: Object.assign({ turbo: true, nav: true, startView: 'tasks' }, TB), bot: Object.assign({ maxTasks: 2 }, tbOpts), limit: 150000, check({ m, bot }) {
+    ck('2 tâches faites (abonnement + J’aime)', bot.stats.done === 2, 'faites=' + bot.stats.done + ' ' + bot.status + '\n' + bot.journal.slice(-14).join('\n'));
+    ck('abonnement réellement fait sur Instagram', m.S.igFollowed.has('f1'));
+    ck('J’aime réellement fait sur Instagram', m.S.igLiked.has('p1'));
+    ck('TikTok jamais pris', !starts(m).includes(3), 'starts=' + starts(m));
+    ck('2 vérifications envoyées APRÈS l’action', m.count('verify') === 2 && m.count('VERIFY-WITHOUT-ACTION') === 0);
+    ck('journal : nom du site « TurboAbonnés » (pas PR.SOCIAL)', bot.journal.some(l => /bot TurboAbonnés/.test(l)) && !bot.journal.some(l => /PR\.SOCIAL/.test(l)), bot.journal.filter(l => /PR\.SOCIAL/.test(l)).join('|'));
+    ck('cible = @f1 et jamais le compte de l’utilisateur @me_user', bot.journal.some(l => /@f1/.test(l)) && !bot.journal.some(l => /@me_user/.test(l)), bot.journal.filter(l => /@me_user/.test(l)).join('|'));
+    ck('jamais « Déconnexion »', m.count('LOGOUT-CLICKED') === 0);
+    ck('lien ouvert via l’icône ↗', bot.journal.some(l => /Icône « ouvrir »/.test(l)));
+    navForbidden(m); forbidden(m);
+  } });
+  await scenario('TurboAbonnés : page « Vues rémunérées » (menu « Tâches » pas sélectionné) → le bot appuie « Tâches »', { view: WIDE, cursor: false, mock: Object.assign({ turbo: true, nav: true, startView: 'dash' }, TB), bot: Object.assign({ maxTasks: 1 }, tbOpts), check({ m, bot }) {
+    ck('1 tâche faite', bot.stats.done === 1, 'faites=' + bot.stats.done + ' ' + bot.status);
+    ck('menu « Tâches » appuyé', m.count('nav-tasks') >= 1, 'nav-tasks=' + m.count('nav-tasks'));
+    ck('jamais « Déconnexion »', m.count('LOGOUT-CLICKED') === 0);
+    forbidden(m);
+  } });
+  await scenario('TurboAbonnés : page « Mes tâches » → retour à « Tâches » avant de travailler', { view: WIDE, cursor: false, mock: Object.assign({ turbo: true, nav: true, startView: 'history' }, TB), bot: Object.assign({ maxTasks: 1 }, tbOpts), check({ m, bot }) {
+    ck('1 tâche faite', bot.stats.done === 1, 'faites=' + bot.stats.done + ' ' + bot.status);
+    ck('menu « Tâches » appuyé', m.count('nav-tasks') >= 1);
+    ck('aucune ligne de l’historique cliquée (aucun démarrage avant « Tâches »)', m.count('start') === 1, 'starts=' + m.count('start'));
+    forbidden(m);
+  } });
+  await scenario('TurboAbonnés : J’aime sur un REEL (cœur dans la colonne de droite, icône + compteur) + fenêtre « Pas maintenant »', { view: WIDE, cursor: false, mock: { turbo: true, nav: true, startView: 'tasks', igReel: true, igPopup: true, tasks: [TB.tasks[1]] }, bot: Object.assign({ maxTasks: 1 }, tbOpts), check({ m, bot }) {
+    ck('J’aime fait sur le reel', bot.stats.done === 1 && m.S.igLiked.has('p1'), 'faites=' + bot.stats.done + '\n' + bot.journal.slice(-10).join('\n'));
+    ck('fenêtre « Pas maintenant » fermée', bot.journal.some(l => /fenêtre fermée/.test(l)));
+    forbidden(m);
+  } });
+  await scenario('Instagram : cœur de la publication TRÈS bas (sous 1100 px) → le bot fait défiler pour le trouver', { view: WIDE, cursor: false, mock: { turbo: true, nav: true, startView: 'tasks', igHeartBelow: true, tasks: [TB.tasks[1]] }, bot: Object.assign({ maxTasks: 1 }, tbOpts), limit: 150000, check({ m, bot }) {
+    ck('J’aime fait', bot.stats.done === 1 && m.S.igLiked.has('p1'), 'faites=' + bot.stats.done + '\n' + bot.journal.slice(-10).join('\n'));
+    forbidden(m);
+  } });
+  await scenario('PR.SOCIAL : fenêtre « Vos abonnements sont en cours de vérification » → « Afficher d’autres tâches », ligne ignorée', { view: WIDE, cursor: false, mock: { nav: true, startView: 'tasks', tasks: [
+    { id: 1, kind: 'follow', net: 'instagram', handle: 'f1', places: 4, reward: 0.0050, pending: true },
+    { id: 2, kind: 'follow', net: 'instagram', handle: 'f2', places: 4, reward: 0.0030 } ] }, bot: { maxTasks: 1 }, check({ m, bot }) {
+    ck('« Afficher d’autres tâches » appuyé', m.count('show-other') >= 1, 'n=' + m.count('show-other'));
+    ck('tâche suivante faite : @f2', bot.stats.done === 1 && m.S.igFollowed.has('f2') && !m.S.igFollowed.has('f1'), 'faites=' + bot.stats.done + ' ' + bot.journal.slice(-8).join('|'));
+    ck('la ligne en vérification n’est jamais commencée', !starts(m).includes(1), 'starts=' + starts(m));
+    navForbidden(m); forbidden(m);
+  } });
+
   // ---- Instagram : « Suivre » ou « S'abonner » (abonnement PAYANT du createur : jamais s'il y a un « Suivre »)
   const onlyFollows = { tasks: [{ id: 1, kind: 'follow', net: 'instagram', handle: 'cr1', places: 3, reward: 0.003 }] };
   for (const [mode, label] of [['creator-row', '« Suivre » et « S’abonner » sur la même ligne'], ['creator-stacked', '« S’abonner » AU-DESSUS de « Suivre » (lignes différentes)']]) {

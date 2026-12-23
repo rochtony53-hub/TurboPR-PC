@@ -2,9 +2,10 @@
  * ATTENTION : mis en page d'apres les captures d'ecran du client (Edge, pr.social/tasks) ; ce n'est PAS le vrai site. */
 'use strict';
 const http = require('http');
+const { turboPage } = require('./turbo.js');
 
 function startMocks(opt) {
-  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0 }, opt || {});
+  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false }, opt || {});
   const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf };
   const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
   const defaults = [
@@ -23,7 +24,7 @@ function startMocks(opt) {
 
   const json = (res, o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   const body = req => new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch (e) { r({}); } }); });
-  const igUrlOf = t => t.kind === 'like' ? `http://127.0.0.1:${igPort}/p/${t.post}?h=${t.handle}` : `http://127.0.0.1:${igPort}/${t.handle}`;
+  const igUrlOf = t => t.kind === 'like' ? `http://127.0.0.1:${igPort}/${opt.igReel ? 'reel' : 'p'}/${t.post}?h=${t.handle}` : `http://127.0.0.1:${igPort}/${t.handle}`;
 
   // --------------------------------------------------------------- PR.SOCIAL
   const prPage = () => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PR.SOCIAL — Tâches</title>
@@ -119,6 +120,7 @@ function renderDetail(){
   const d=$('#detail');const t=data.items.concat(data.current?[data.current]:[]).find(x=>x.id===sel);
   if(!wide()&&!norole)d.setAttribute('role','dialog');else d.removeAttribute('role');
   if(!t){d.innerHTML='<div class="sub">Aucune tâche sélectionnée</div>';return;}
+  if(t.pending){d.innerHTML='<h2>'+kindTitle(t)+'</h2><div class="sub">@'+t.handle+'</div><div class="msg">Vos abonnements sont en cours de vérification</div><button class="primary" id="other">Afficher d\\'autres tâches</button>';document.getElementById('other').onclick=async()=>{await api('/api/other',{id:t.id});sel=null;sheet=false;render();};return;}
   const noun=t.kind==='follow'?'abonnement':t.kind==='like'?"J'aime":'commentaire';
   let h='<div style="display:flex;justify-content:space-between"><h2>'+kindTitle(t)+'</h2><a id="x" style="cursor:pointer" aria-label="Fermer">✕</a></div><div class="sub">@'+t.handle+'</div>';
   h+='<div class="stats"><div><small>RÉCOMPENSE</small>'+money(t.reward)+'</div><div><small>COMPTE</small>@'+t.handle+'</div><div><small>PLACES RESTANTES</small>'+t.places+'</div></div>';
@@ -176,7 +178,7 @@ load();
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end('<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>PR.SOCIAL</title></head><body style="font:15px system-ui;background:#0f1115;color:#e8eaf0;padding:30px"><h1>Portefeuille</h1><p>Solde disponible : $0.0087</p><p>Historique des retraits</p><p>Aucun retrait pour le moment.</p><p>Programme de parrainage</p></body></html>');
     }
-    if (u.pathname === '/' || u.pathname === '/tasks') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(prPage()); }
+    if (u.pathname === '/' || u.pathname === '/tasks') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(opt.turbo ? turboPage(opt) : prPage()); }
     if (u.pathname === '/api/tasks') {
       const page = +u.searchParams.get('page') || 1;
       let open = S.tasks.filter(t => t.status === 'open').sort((a, b) => b.reward - a.reward);
@@ -187,7 +189,7 @@ load();
     }
     const b = await body(req); const t = S.tasks.find(x => x.id === b.id);
     if (u.pathname === '/api/nav') {
-      if (b.to === 'TOP-TRAVAILLER') ev('TOP-TRAVAILLER-CLICKED'); else ev('nav-' + b.to);
+      if (b.to === 'TOP-TRAVAILLER') ev('TOP-TRAVAILLER-CLICKED'); else if (b.to === 'LOGOUT-CLICKED') ev('LOGOUT-CLICKED'); else ev('nav-' + b.to);
       if (b.to === 'tasks' && b.lit) S.sideLit = true;
       if (b.to === 'history') S.fromHistory = true;
       if (b.to === 'tasks' && S.fromHistory) { S.fromHistory = false; S.refreshes++; ev('refreshed', { n: S.refreshes }); }
@@ -207,6 +209,7 @@ load();
       t.status = 'verifying'; ev('verify', { id: t.id, kind: t.kind, did }); return json(res, { state: 'verifying' });
     }
     if (u.pathname === '/api/cancel') { if (t) { t.status = 'cancelled'; ev('cancel', { id: t.id }); } return json(res, { ok: 1 }); }
+    if (u.pathname === '/api/other') { ev('show-other', { id: b.id }); return json(res, { ok: 1 }); }
     if (u.pathname === '/api/broken') { ev('BROKEN-LINK-CLICKED', { id: b.id }); return json(res, { ok: 1 }); }
     if (u.pathname === '/api/next') { if (t) t.status = 'done'; ev('next', { id: b.id }); return json(res, { ok: 1 }); }
     res.writeHead(404); res.end('nf');
@@ -235,11 +238,20 @@ load();
     const parts = u.pathname.split('/').filter(Boolean);
     ev('ig-visit', { path: u.pathname });
     if (!S.igLoggedIn) return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Instagram</title><style>${igCss}</style></head><body>${igLoginWall}</body></html>`);
+    if (parts[0] === 'reel') {                         /* reel : coeur dans la colonne de DROITE, bouton « icone + compteur » */
+      const pid = parts[1];
+      return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Reel</title><style>${igCss}.col{position:fixed;right:60px;top:200px;display:flex;flex-direction:column;gap:22px;align-items:center}.col [role=button]{cursor:pointer;text-align:center}</style></head><body><div class="nav">IG</div>
+      <div style="margin-left:90px;width:420px;height:640px;background:#222"></div>
+      <div class="col"><div role="button" id="heart"><svg aria-label="J’aime" id="hs1" width="24" height="24"><rect width="24" height="24" fill="#f33"/></svg><span>1,2 k</span></div><div role="button"><svg aria-label="Commenter" width="24" height="24"><rect width="24" height="24" fill="#888"/></svg><span>48</span></div><div role="button"><svg aria-label="Partager" width="24" height="24"><rect width="24" height="24" fill="#888"/></svg></div></div>
+      ${opt.igPopup ? '<div class="pop" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99;display:flex;align-items:center;justify-content:center"><div style="background:#262626;padding:20px;border-radius:12px"><div>Activer les notifications ?</div><button class="btn">Activer</button> <button class="btn g" id="nn">Pas maintenant</button></div></div>' : ''}
+      <script>const pid=${JSON.stringify(pid)};document.getElementById('heart').onclick=()=>{fetch('/ig/like?p='+pid);setTimeout(()=>document.getElementById('hs1').setAttribute('aria-label',"Je n’aime plus"),250);};
+      const nn=document.getElementById('nn');if(nn)nn.onclick=()=>document.querySelector('.pop').remove();</script></body></html>`);
+    }
     if (parts[0] === 'p') {
       const pid = parts[1], h = u.searchParams.get('h') || 'x';
       return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Publication</title><style>${igCss}.act{display:flex;gap:14px;margin:10px 0}.act [role=button]{cursor:pointer}</style></head><body><div class="nav">IG</div><div class="main">
       <div style="display:flex;gap:12px;align-items:center"><b>${h}</b> · <a id="hs" style="color:#0095f6;font-weight:700;cursor:pointer">Suivre</a></div>
-      <div style="width:480px;height:300px;background:#333;margin:12px 0"></div>
+      <div style="width:480px;height:300px;background:#333;margin:12px 0"></div>${opt.igHeartBelow ? '<div style="height:1100px"></div>' : ''}${opt.igPopup ? '<div class="pop" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99;display:flex;align-items:center;justify-content:center"><div style="background:#262626;padding:20px;border-radius:12px"><div>Activer les notifications ?</div><button class="btn">Activer</button> <button class="btn g" id="nn">Pas maintenant</button></div></div>' : ''}
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:6px"><span>c1</span><span>Super</span><div role="button" style="cursor:pointer"><svg aria-label="J'aime" width="12" height="12" class="cm"><rect width="12" height="12" fill="#f55"/></svg></div></div>
       <div class="act"><div role="button" id="heart"><svg aria-label="J'aime" id="hs1" width="24" height="24"><rect width="24" height="24" fill="#f33"/></svg></div><div role="button"><svg aria-label="Commenter" width="24" height="24"><rect width="24" height="24" fill="#888"/></svg></div><div role="button"><svg aria-label="Partager la publication" width="24" height="24"><rect width="24" height="24" fill="#888"/></svg></div><div role="button" style="margin-left:auto"><svg aria-label="Enregistrer" width="24" height="24"><rect width="24" height="24" fill="#888"/></svg></div></div>
       <div>12 mentions J'aime</div>
@@ -249,6 +261,7 @@ load();
       document.getElementById('heart').onclick=()=>{fetch('/ig/like?p='+pid);setTimeout(()=>document.getElementById('hs1').setAttribute('aria-label',"Je n'aime plus"),250);};
       document.querySelectorAll('.cm').forEach(c=>c.parentElement.onclick=()=>{fetch('/ig/header-suivre');});
       document.getElementById('hs').onclick=()=>fetch('/ig/header-suivre');
+      const nn=document.getElementById('nn');if(nn)nn.onclick=()=>document.querySelector('.pop').remove();
       </script></div></body></html>`);
     }
     const h = parts[0] || 'x';

@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('prbot', {
     disconnect: id => call('chrome:disconnect', id),
     quit: id => call('chrome:quit', id),
     remove: id => call('chrome:remove', id),
+    site: (id, site) => call('site:set', id, site),
     screenshot: (id, tab, quality) => call('chrome:screenshot', id, tab, quality),
     onLog: cb => on('chrome:log', cb),
     onDisconnected: cb => on('chrome:disconnected', cb),

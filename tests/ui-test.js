@@ -27,7 +27,7 @@ let INDEX = '';
   const T0 = Date.now(), clock = { off: 0, get now() { return Date.UTC(2026, 11, 20, 10, 0, 0) + (Date.now() - T0) + this.off; } };
   const lm = new LicenseManager({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ui-lic-')), pubkeyB64: V.pubkey, seed: V.seeds.dev1, now: () => clock.now, netTime: async () => clock.now, tzOffsetMs: () => 0 });
   const m2 = await startMocks({});                            // 2e faux PR.SOCIAL / Instagram : le navigateur 2 est un AUTRE compte
-  const calls = { open: 0, wa: 0, tg: 0, copyDev: 0, fullscreen: [], notify: [], shots: [], sends: 0, clip: '', embOpen: 0, embOpenIds: [], openIds: [], layouts: [], navs: [], activated: [], removed: [], sendIds: {} }, emb = { open: {} };
+  const calls = { sites: [], open: 0, wa: 0, tg: 0, copyDev: 0, fullscreen: [], notify: [], shots: [], sends: 0, clip: '', embOpen: 0, embOpenIds: [], openIds: [], layouts: [], navs: [], activated: [], removed: [], sendIds: {} }, emb = { open: {} };
   const mgrs = {}, ports = {};
   const mockOf = id => (id === '2' ? m2 : m);
   const ensure = async id => {
@@ -48,6 +48,7 @@ let INDEX = '';
     'chrome.status': async cfg => cfg.mode === 'embedded' ? (emb.open[cfg.id] ? embSt(cfg.id) : { alive: false, connected: false, port: 0, embedded: true }) : mgrs[cfg.id] ? { alive: true, ...mgrs[cfg.id].status() } : { alive: false, connected: false, port: ports[cfg.id] || 0 },
     'embed.layout': async (id, r, show) => { calls.layouts.push([r, show, id]); return true; },
     'embed.nav': async (id, tab, action) => { calls.navs.push([tab, action, id]); return true; },
+    'chrome.site': async (id, site) => { calls.sites.push([id, site]); return true; },
     'chrome.disconnect': async id => { if (mgrs[id]) mgrs[id].disconnect(); return true; },
     'chrome.quit': async id => { if (mgrs[id]) await mgrs[id].quitBrowser(); delete mgrs[id]; return true; },
     'chrome.remove': async id => { calls.removed.push(id); if (mgrs[id]) await mgrs[id].quitBrowser().catch(() => {}); delete mgrs[id]; delete emb.open[id]; return true; },
@@ -91,9 +92,9 @@ let INDEX = '';
   ck('« Démarrer » sans jeton : renvoyé vers Jeton, navigateur jamais ouvert pour le robot', (await vis('#vLicense')) && calls.open === 0 && calls.sends === 0);
   await shot('01-jeton');
   ck('aucun mot « licence » dans l’interface (textes, infobulles)', !/licence/i.test(await page.evaluate(() => document.body.textContent + ' ' + [...document.querySelectorAll('[title],[aria-label],[placeholder]')].map(e => (e.title || '') + (e.getAttribute('aria-label') || '') + (e.placeholder || '')).join(' '))));
-  ck('TurboAbonnés « bientôt disponible » : entrée du menu, canal grisé et page dédiée', /Abonnés/.test(await txt('#nav [data-view=turbo]')) && await page.$eval('.rack .ch.soon input', i => i.disabled) && /bientôt disponible/i.test(await txt('.rack .ch.soon em')));
-  await page.click('#nav [data-view=turbo]'); ck('page TurboAbonnés : « BIENTÔT DISPONIBLE »', (await vis('#vTurbo')) && /BIENTÔT DISPONIBLE/.test(await txt('#vTurbo')));
-  await page.click('#vTurbo [data-close]'); await page.click('#nav [data-view=license]');
+  ck('TurboAbonnés n’est plus « bientôt » : plus d’entrée de menu dédiée, plus de page « bientôt disponible »', !(await page.$('#nav [data-view=turbo]')) && !(await page.$('#vTurbo')) && !(await page.$('.rack .ch.soon')) && !/bientôt disponible/i.test(await page.evaluate(() => document.body.textContent)));
+  ck('choix du site de ce navigateur : PR.SOCIAL / TurboAbonnés, PR.SOCIAL par défaut', await page.$$eval('#siteSeg button', b => b.map(x => x.textContent).join()) === 'PR.SOCIAL,TurboAbonnés' && (await txt('#tPr')) === 'Tâches' && /PR\.SOCIAL/.test(await txt('#rkSiteT')) && (await txt('#pvPrT')) === 'PR.SOCIAL' && (await page.$eval('#siteSeg [data-site=pr]', e => e.classList.contains('on'))));
+  await page.click('#nav button[data-view=license]');
 
   // ---- jeton : refus puis acceptation
   await page.fill('#tokenBox', 'jeton invalide'); await page.click('#bActivate'); await page.waitForTimeout(300);
@@ -141,6 +142,13 @@ let INDEX = '';
   await page.selectOption('#sBrowserKind', 'custom'); ck('« Autre navigateur » : champ du chemin visible', await vis('#sBrowserRow'));
   await page.selectOption('#sBrowserKind', 'edge'); ck('Edge choisi : conservé dans les réglages, libellés adaptés', (await page.evaluate(() => window.__prbotUi.state().prefs.browser)) === 'edge' && /Edge/.test(await txt('#bQuitChrome')) && !(await vis('#sBrowserRow')));
   await page.selectOption('#sBrowserKind', 'auto');
+  await page.click('.view:not([hidden]) [data-close]'); await page.waitForTimeout(150);
+  await page.click('#siteSeg [data-site=turbo]'); await page.waitForTimeout(250);
+  ck('site TurboAbonnés choisi : onglet, liste « Préparation » et canal renomment, réglage mémorisé, programme prévenu', (await txt('#tPr')) === 'Tâches' && (await page.$eval('#tPr', e => e.title)).indexOf('TurboAbonnés') >= 0 && (await txt('#pvPrT')) === 'TurboAbonnés' && /TurboAbonnés/.test(await txt('#rkSiteT')) && (await page.evaluate(() => window.__prbotUi.state().prefs.site)) === 'turbo' && JSON.stringify(calls.sites) === '[["1","turbo"]]', JSON.stringify(calls.sites));
+  ck('… et mémorisé après rechargement des réglages (clé du navigateur 1)', JSON.parse(await page.evaluate(() => localStorage.getItem('prbot-prefs-v2'))).site === 'turbo');
+  await page.click('#siteSeg [data-site=pr]'); await page.waitForTimeout(200);
+  ck('retour à PR.SOCIAL', (await txt('#pvPrT')) === 'PR.SOCIAL' && JSON.stringify(calls.sites) === '[["1","turbo"],["1","pr"]]', JSON.stringify(calls.sites));
+  await page.click('#nav button[data-view=settings]');
   const nL = calls.layouts.length;
   await page.click('#sMode button[data-mode=embedded]'); await page.waitForTimeout(500);
   ck('mode intégré : ouverture automatique du navigateur intégré (sans Chrome)', calls.embOpen >= 1 && calls.open === 0, calls.embOpen + '/' + calls.open);
@@ -167,9 +175,22 @@ let INDEX = '';
   ck('scène agrandie : la vue native suit (grande taille)', lastL()[1] === true && lastL()[0].width > 1100 && lastL()[0].height > 550, JSON.stringify(lastL()));
   await page.keyboard.press('Escape'); await page.waitForTimeout(300);
   ck('retour normal : la vue native reprend la taille d’avant', lastL()[0].width < 1000 && lastL()[1] === true, JSON.stringify(lastL()));
+  // ---- la vue native ne déborde JAMAIS : toujours dans la fenêtre, jamais sur la console (journal), même fenêtre réduite ou zone défilée
+  const geoOf = () => page.evaluate(() => { const c = document.getElementById('conBox').getBoundingClientRect(), sb = document.getElementById('stageBody').getBoundingClientRect(); return { con: { l: c.left, t: c.top, r: c.right, b: c.bottom }, sb: { l: sb.left, t: sb.top, r: sb.right, b: sb.bottom }, iw: window.innerWidth, ih: window.innerHeight }; });
+  const okLay = (L, g) => { if (!L) return false; if (L[1] === false) return true; const r = L[0]; const inside = r.x >= 0 && r.y >= 0 && r.x + r.width <= g.iw + 1 && r.y + r.height <= g.ih + 1; const ix = Math.min(r.x + r.width, g.con.r) - Math.max(r.x, g.con.l), iy = Math.min(r.y + r.height, g.con.b) - Math.max(r.y, g.con.t); return inside && !(ix > 2 && iy > 2); };
+  for (const [w, h] of [[1320, 860], [1100, 620], [1000, 520], [800, 480], [700, 800], [640, 560], [420, 820]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(350);
+    const g = await geoOf();
+    ck('fenêtre ' + w + '×' + h + ' : la vue native reste dans la fenêtre et ne recouvre pas la console / le journal', okLay(lastL(), g), JSON.stringify([lastL(), g]));
+    await page.evaluate(() => { const v = document.getElementById('vBot'); v.scrollTop = v.scrollHeight; }); await page.waitForTimeout(350);
+    const g2b = await geoOf();
+    ck('… zone défilée tout en bas : la console est entièrement visible, la vue native la respecte', g2b.con.b <= g2b.ih + 1 && g2b.con.b - g2b.con.t > 20 && okLay(lastL(), g2b), JSON.stringify([lastL(), g2b]));
+    await page.evaluate(() => { const v = document.getElementById('vBot'); v.scrollTop = 0; }); await page.waitForTimeout(250);
+  }
+  await page.setViewportSize({ width: 1320, height: 860 }); await page.waitForTimeout(300);
   await page.setViewportSize({ width: 700, height: 800 }); await page.waitForTimeout(400);
   const sb2 = await page.$eval('#stageBody', e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; });
-  ck('fenêtre étroite : la place envoyée suit la scène (pas de décalage)', JSON.stringify([lastL()[0].x, lastL()[0].y, lastL()[0].width, lastL()[0].height]) === JSON.stringify(sb2), JSON.stringify([lastL(), sb2]));
+  { const L = lastL(); ck('fenêtre étroite : la place envoyée suit la scène, coupée à la partie visible (pas de décalage, jamais plus grande que la scène)', L[0].x === sb2[0] && L[0].y >= sb2[1] - 1 && L[0].y + L[0].height <= sb2[1] + sb2[3] + 1 && L[0].width <= sb2[2] + 1 && (L[1] === false || L[0].y + L[0].height <= 800), JSON.stringify([L, sb2])); }
   await page.setViewportSize({ width: 1320, height: 860 }); await page.waitForTimeout(300);
   await page.click('#nav button[data-view=settings]');
   await page.click('#sMode button[data-mode=chrome]'); await page.waitForTimeout(400);
@@ -200,7 +221,7 @@ let INDEX = '';
   ck('F11 : plein écran demandé à l’application + aperçu agrandi', calls.fullscreen[calls.fullscreen.length - 1] === true && await page.$eval('#app', e => e.classList.contains('maxed')));
   await page.keyboard.press('Escape'); await page.waitForTimeout(250);
   ck('Échap : quitte aussi le plein écran', calls.fullscreen[calls.fullscreen.length - 1] === false && !(await page.$eval('#app', e => e.classList.contains('maxed'))));
-  await page.dblclick('.stage .sh', { position: { x: 330, y: 12 } }); await page.waitForTimeout(200);
+  await page.dblclick('.stage .sh', { position: { x: 640, y: 12 } }); await page.waitForTimeout(200);
   ck('double-clic sur la barre de l’aperçu : agrandit', await page.$eval('#app', e => e.classList.contains('maxed')));
   await page.click('#bMax'); await page.waitForTimeout(200);
 
@@ -286,6 +307,10 @@ let INDEX = '';
   ck('vue « Tous » : la vue native du navigateur 2 est posée EXACTEMENT sur sa case (et plus sur la scène entière)', lay('2')[1] === true && JSON.stringify([lay('2')[0].x, lay('2')[0].y, lay('2')[0].width, lay('2')[0].height]) === JSON.stringify(g2) && g2[2] < sbr[2] && g2[2] > 200, JSON.stringify([lay('2'), g2]));
   ck('… le navigateur 1 (Chrome réel) reste en fenêtre séparée : sa case l’indique, aucune vue native', /fenêtre séparée/.test(await page.$eval('.gcell[data-id="1"] .gv', e => e.textContent)) && lay('1')[1] === false, JSON.stringify(lay('1')));
   ck('… les deux cases ont la même taille (grille régulière)', Math.abs(g1[2] - g2[2]) <= 2 && Math.abs(g1[3] - g2[3]) <= 2, JSON.stringify([g1, g2]));
+  ck('vue « Tous » : chaque case a son pied (dernières lignes du journal + compteurs) et son choix de site', (await page.$$eval('.gcell .gf', l => l.length)) === 2 && (await page.$$eval('.gcell .gf', l => l.every(e => e.getBoundingClientRect().height > 20))) && (await page.$$eval('.gcell .gsite', l => l.length)) === 2 && /✔/.test(await txt('.gcell[data-id="1"] .gc')));
+  await page.selectOption('.gcell[data-id="2"] .gsite', 'turbo'); await page.waitForTimeout(250);
+  ck('… la case du navigateur 2 peut passer à TurboAbonnés (bouton « TA », programme prévenu) sans toucher le 1', /TA/.test(await txt('.gcell[data-id="2"] .gt[data-t=pr]')) && /PR/.test(await txt('.gcell[data-id="1"] .gt[data-t=pr]')) && JSON.stringify(calls.sites.slice(-1)) === '[["2","turbo"]]', JSON.stringify(calls.sites));
+  await page.selectOption('.gcell[data-id="2"] .gsite', 'pr'); await page.waitForTimeout(200);
   await shot('09-tous-2');
   await page.click('#nav button[data-view=settings]'); await page.waitForTimeout(200);
   ck('un panneau (Réglages) recouvre la vue « Tous » : la vue native du navigateur 2 se cache', lay('2')[1] === false);
@@ -348,7 +373,7 @@ let INDEX = '';
     for (const skin of ['pro', 'gamer']) {
       await page.setViewportSize({ width: w, height: h });
       await page.evaluate(s => { document.documentElement.setAttribute('data-skin', s); }, skin);
-      for (const v of ['bot', 'settings', 'license', 'turbo', 'stats', 'log']) {
+      for (const v of ['bot', 'settings', 'license', 'stats', 'log']) {
         await page.click('#nav button[data-view=' + v + ']'); await page.waitForTimeout(40);
         const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, ovx: [...document.querySelectorAll('.view:not([hidden])')].map(e => e.scrollWidth - e.clientWidth)[0] }));
         ck('largeur ' + w + ' ' + skin + ' / ' + v + ' : aucun défilement horizontal', ov.sw <= ov.iw + 1 && ov.ovx <= 1, JSON.stringify(ov));

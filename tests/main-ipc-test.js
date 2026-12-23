@@ -27,7 +27,7 @@ const USER = path.join(WORK, 'userData'); fs.mkdirSync(USER);
 const handlers = {}, appOn = {}, opened = [], notes = [], exposed = {}, windows = [];
 let clip = '', aumid = '', quit = false, lock = true, embedded = null;      // embedded : faux electron du navigateur integre (cree apres le lancement de Chromium)
 const fakeElectron = {
-  app: { getPath: () => USER, getVersion: () => '0.3.1', isPackaged: false, setAppUserModelId: n => { aumid = n; }, requestSingleInstanceLock: () => lock, on: (e, f) => { appOn[e] = f; }, whenReady: () => Promise.resolve(), quit: () => { quit = true; } },
+  app: { getPath: () => USER, getVersion: () => '0.4.0', isPackaged: false, setAppUserModelId: n => { aumid = n; }, requestSingleInstanceLock: () => lock, on: (e, f) => { appOn[e] = f; }, whenReady: () => Promise.resolve(), quit: () => { quit = true; } },
   BrowserWindow: class {
     constructor(o) { this.opts = o; this.sent = []; this.wcOn = {}; this.winOn = {}; this.loaded = ''; windows.push(this);
       this.webContents = { on: (e, f) => { this.wcOn[e] = f; }, setWindowOpenHandler: f => { this.openHandler = f; }, send: (...a) => this.sent.push(a) };
@@ -210,6 +210,10 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     const b1 = await api().chrome.io.send('1', 'pr', 'Runtime.evaluate', { expression: 'window.__who', returnByValue: true });
     const b2 = await api().chrome.io.send('2', 'pr', 'Runtime.evaluate', { expression: 'window.__who', returnByValue: true });
     ck('les commandes vont au BON navigateur (pages séparées : « un » / « deux »)', b1.result.value === 'un' && b2.result.value === 'deux', JSON.stringify([b1.result, b2.result]));
+    // ---- site de chaque navigateur : PR.SOCIAL ou TurboAbonnés
+    ck('sites : adresses des deux sites, « turbo » seulement si demandé', m.PR_URL === 'https://pr.social/tasks' && m.TB_URL === 'https://app.turboabonnes.com/tasks' && m.cfgOf({ site: 'turbo' }).site === 'turbo' && m.cfgOf({ site: 'x' }).site === 'pr' && m.cfgOf({}).site === 'pr');
+    ck('site:set sur un navigateur connecté : accepté (le 1er onglet navigue vers l’autre site)', (await fails(api().chrome.site('2', 'turbo'))) === null && (await fails(api().chrome.site('2', 'pr'))) === null);
+    ck('site:set : navigateur inconnu refusé', /inconnu/.test(await fails(api().chrome.site('9', 'turbo')) || ''));
     await api().chrome.io.activate('2', 'ig');
     ck('onglet Instagram du navigateur 2 devant sans toucher au navigateur 1', vs[3].bounds.x === 10 && vs[2].bounds.x >= OFF && vs[0].bounds.x === 410, JSON.stringify(vs.map(v => v.bounds.x)));
     await api().chrome.io.activate('2', 'pr');
@@ -250,7 +254,7 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
   await api().app.fullscreen(false); ck('plein écran : retour fenêtre', cw.full === false);
   const dc = await api().contact.copyDevice(); ck('copier le code appareil', dc === 'TB-' + V.codes.dev1 && clip === dc);
   await api().writeClipboard('abc'); ck('presse-papiers écrire / lire', (await api().readClipboard()) === 'abc');
-  const ai = await api().app.info(); ck('app:info', ai.version === '0.3.1' && ai.userData === USER);
+  const ai = await api().app.info(); ck('app:info', ai.version === '0.4.0' && ai.userData === USER);
   await api().app.notify('TurboPR PC', 'fini'); ck('notification affichée', notes.length === 1 && notes[0].title === 'TurboPR PC' && notes[0].body === 'fini');
   ck('aucune URL ouverte hors WhatsApp / Telegram', opened.every(u => /^https:\/\/(wa\.me\/261322064574\?text=|t\.me\/afreebotelegram$)/.test(u)), opened.join(' | '));
 

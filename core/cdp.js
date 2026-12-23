@@ -205,7 +205,7 @@ class ChromeManager extends EventEmitter {
     return this.status();
   }
 
-  _match(k, url) { return String(url || '').indexOf(k === 'pr' ? this.o.prMatch : this.o.igMatch) >= 0; }
+  _match(k, url) { return [].concat(k === 'pr' ? this.o.prMatch : this.o.igMatch).some(m => String(url || '').indexOf(m) >= 0); }      // prMatch : un texte ou une liste (PR.SOCIAL / TurboAbonnes)
   /** Un onglet manquant est cree DIRECTEMENT sur l'adresse voulue (url) : creer une page vide puis la naviguer provoque une course (la page reste blanche). */
   async _ensureTab(k, url) {
     const cur = this.tabs[k];
