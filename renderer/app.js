@@ -309,6 +309,7 @@
       box.appendChild(b);
     });
     $('bAddInst').hidden = G.count >= MAX;
+    Array.prototype.forEach.call($('cntSeg').children, function (b) { var on = String(b.getAttribute('data-n')) === String(G.count); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     $('viewSeg').hidden = G.count < 2; $('bAllStart').hidden = G.count < 2; $('bAllStop').hidden = G.count < 2;
     Array.prototype.forEach.call($('viewSeg').children, function (b) { b.classList.toggle('on', (b.getAttribute('data-v') === 'grid') === !!G.grid); });
     document.querySelector('.stage').classList.toggle('multi', !!G.grid);
@@ -382,6 +383,29 @@
     G.count--; G.sel = String(G.count); if (G.count < 2) G.grid = false; saveG();
     renderInst(); select(G.sel);
   }
+  /** Choisit d'un coup le nombre de comptes (navigateurs) qui travaillent en même temps : 1, 2 (double), 3 (triple) ou 4. */
+  async function setCount(n) {
+    n = n | 0; if (n < 1 || n > MAX || n === G.count) return;
+    if (n < G.count) {
+      var busy = list().filter(function (i) { return Number(i.id) > n && (runningOf(i) || i.starting); });
+      if (busy.length) { say('chromeMsg', 'Arrêtez d’abord le robot du navigateur ' + busy.map(function (i) { return i.id; }).join(', ') + ' avant de passer à ' + n, 'bad'); return; }
+      while (G.count > n) {
+        var id = String(G.count);
+        if (api) { try { await api.chrome.remove(id); } catch (e) { /* ignore */ } if (api.embed) api.embed.layout(id, null, false).catch(noop); }
+        delete insts[id]; delete lastLay[id]; G.count--;
+      }
+      if (Number(G.sel) > G.count) G.sel = String(G.count);
+      if (G.count < 2) G.grid = false;
+      saveG(); renderInst(); select(G.sel);
+      return;
+    }
+    var fresh = [];
+    while (G.count < n) { G.count++; ensureInsts(); fresh.push(insts[String(G.count)]); }
+    G.grid = true; saveG();                                         // 2, 3 ou 4 : on les voit tous ; « Tout démarrer » les lance ensemble
+    renderInst(); select(G.sel);
+    if (api) fresh.forEach(function (inst) { if (inst.isEmb()) openBrowser(inst, true).catch(noop); });
+  }
+  Array.prototype.forEach.call($('cntSeg').children, function (b) { b.onclick = function () { setCount(b.getAttribute('data-n')).catch(noop); }; });
   $('bAddInst').onclick = function () { addInst(); };
   $('bRemoveInst').onclick = function () { removeInst(); };
   Array.prototype.forEach.call($('viewSeg').children, function (b) { b.onclick = function () { G.grid = b.getAttribute('data-v') === 'grid' && G.count > 1; saveG(); renderInst(); syncLayout(); }; });

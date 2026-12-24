@@ -1,7 +1,7 @@
 {
   "name": "prbot-pc",
   "productName": "TurboPR PC",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "TurboPR PC : robot de bureau Windows pour PR.SOCIAL (abonnements et J'aime Instagram) : navigateur intégré (1 à 4) ou Chrome / Edge / Brave",
   "main": "main.js",
   "private": true,
@@ -10,7 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test:unit": "node tests/prefs-test.js && node tests/license-test.js",
-    "test": "npm run test:unit && node tests/run.js && node tests/embedded-test.js && node tests/active-test.js && node tests/cdp-run.js && node tests/main-ipc-test.js && node tests/ui-test.js",
+    "test": "npm run test:unit && node tests/run.js && node tests/embedded-test.js && node tests/active-test.js && node tests/cdp-run.js && node tests/main-ipc-test.js && node tests/ui-test.js && node tests/count-test.js",
     "dist": "electron-builder --win nsis portable --publish never"
   },
   "devDependencies": {

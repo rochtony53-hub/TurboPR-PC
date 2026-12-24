@@ -36,11 +36,14 @@
 
   <!-- ===== navigateurs : 1 par défaut, jusqu'à 4 (chacun : son site (PR.SOCIAL ou TurboAbonnés), son Instagram, son robot, ses réglages ; un seul jeton) ===== -->
   <div id="instBar" aria-label="Navigateurs">
+    <div class="seg" id="cntSeg" role="group" aria-label="Nombre de comptes (navigateurs) qui travaillent en même temps">
+      <button data-n="1" title="Un seul compte">1</button><button data-n="2" title="Double compte : 2 navigateurs en même temps">2</button><button data-n="3" title="Triple compte : 3 navigateurs en même temps">3</button><button data-n="4" title="4 navigateurs en même temps">4</button>
+    </div>
     <div id="instChips" class="chips" role="tablist"></div>
     <button id="bAddInst" class="btn" title="Ajouter un navigateur (4 au maximum)">+ Ajouter un navigateur</button>
     <span class="sp"></span>
     <div class="seg" id="viewSeg" hidden><button data-v="single" title="Un navigateur à la fois">Un seul</button><button data-v="grid" title="Tous les navigateurs en même temps">Tous (2×2)</button></div>
-    <button id="bAllStart" class="btn" hidden title="Démarrer le robot de chaque navigateur">Tout démarrer</button>
+    <button id="bAllStart" class="btn" hidden title="Démarrer le robot de chaque navigateur ouvert (tous en même temps)">Tout démarrer</button>
     <button id="bAllStop" class="btn" hidden title="Arrêter tous les robots">Tout arrêter</button>
   </div>
 
