@@ -156,7 +156,19 @@ pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow
 #nav { width: 80px; display: flex; flex-direction: column; gap: 9px; flex: none; }
 #main { flex: 1; min-width: 0; position: relative; }
 .view { position: absolute; inset: 0; overflow: auto; padding: 2px 6px 8px 2px; }
-#vBot { display: grid; grid-template-columns: minmax(310px, 410px) 1fr; grid-template-rows: minmax(440px, 1fr); gap: 12px; align-items: stretch; }
+#vBot { display: grid; grid-template-columns: minmax(228px, 262px) 1fr; grid-template-rows: minmax(440px, 1fr); gap: 10px; align-items: stretch; }
+#vBot.nopan { grid-template-columns: 1fr; } #vBot.nopan .col-l { display: none; }
+/* la scène (navigateur) est la vedette : panneaux de gauche et console compacts */
+#vBot .col-l { gap: 8px; }
+#vBot .col-l .panel { --pv: 8px; --ph: 10px; }
+#vBot .col-l .panel h3 { margin: 0 0 6px; font-size: 10px; letter-spacing: 1.1px; } #vBot .col-l .panel h3 small { display: none; }
+#vBot .col-l .prep { gap: 4px; font-size: 12px; margin: 0; } #vBot .col-l .prep li span { min-width: 0; } #vBot .col-l .prep li em { font-size: 10.5px; }
+#vBot .col-l .hint { font-size: 10.5px; margin: 6px 0 0; line-height: 1.3; }
+#vBot .col-l .row { gap: 6px; margin-top: 7px; } #vBot .col-l .btn { --pv: 5px; --ph: 9px; font-size: 11.5px; }
+#vBot .col-l .seq { gap: 3px; } #vBot .col-l .seq .step { font-size: 7.3px; letter-spacing: -.3px; --ph: 0px; overflow: hidden; text-overflow: clip; }
+#vBot .col-l .playhead { margin: 8px 0 2px; } #vBot .col-l .taskcard { font-size: 11px; margin-top: 6px; }
+#vBot .col-l .rack { gap: 4px; font-size: 11.5px; } #vBot .col-l .rack .ch.off:not(.site) { display: none; } #vBot .col-l .vu { margin-top: 8px; }
+#vBot .col-r { gap: 8px; }
 #vBot .col-l, #vBot .col-r { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
 #vBot .col-l { overflow-y: auto; padding-right: 4px; }                /* la colonne de gauche défile toute seule : la scène et la console restent toujours dans la fenêtre */
 #vBot .col-r { height: 100%; }
@@ -190,7 +202,7 @@ pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow
 .sb > img#pvImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #05060A; }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--tx3); text-align: center; gap: 10px; padding: 16px; }
 .empty img { width: 84px; height: 84px; border-radius: 22px; }
-.con { display: flex; flex-direction: column; flex: none; height: clamp(96px, 22%, 190px); }
+.con { display: flex; flex-direction: column; flex: none; height: clamp(74px, 14%, 124px); --pv: 7px; } .con h3 { margin-bottom: 5px; }
 .con pre { flex: 1; }
 
 /* ---------- plusieurs navigateurs (1 à 4) : barre des navigateurs + vue « Tous » ---------- */

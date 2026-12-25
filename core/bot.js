@@ -135,7 +135,7 @@
     var pi = pick(on, R.isPageInfo);
     if (pi) {
       var m = /(\d+)\s*[\u2013\u2014-]\s*(\d+)\s+sur\s+(\d+)/.exec(pi.n);
-      var near = on.filter(function (i) { return i !== pi && Math.abs(cy(i) - cy(pi)) <= 34 && (i.clk || i.al || i.tag === 'button' || i.tag === 'svg'); });
+      var near = on.filter(function (i) { return i !== pi && Math.abs(cy(i) - cy(pi)) <= 52 && (i.clk || i.al || i.tag === 'button' || i.tag === 'svg'); });
       var nx = near.filter(function (i) { return cx(i) > cx(pi); }).sort(function (a, b) { return cx(b) - cx(a); })[0] || null;
       var pv = near.filter(function (i) { return cx(i) < cx(pi); }).sort(function (a, b) { return cx(a) - cx(b); })[0] || null;
       A.pager = { info: pi, next: nx, prev: pv, last: m ? (+m[2] >= +m[3]) : false, first: m ? (+m[1] <= 1) : false };
@@ -176,6 +176,7 @@
     this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false; this.lastRow = null; this.modalCloses = 0;
     this.sigSame = 0; this.lastSig = ''; this.nav = null; this.needRefresh = false; this.gagnerTries = 0; this.gagnerAt = 0; this.wayIdx = 0; this.lit = null;
     this.ownHandles = {};
+    this.hold = {}; this.vblk = null; this.so = { n: 0, at: 0 }; this.coolUntil = 0; this.coolN = 0; this.coolWhy = '';
     this.sessionDone = 0; this.dayDone = this.o.dayDone | 0; this.gapUntil = 0; this.gapLong = false; this.cfKind = ''; this.cfSince = 0; this.cfLog = 0;
   }
   var P = Bot.prototype;
@@ -196,7 +197,7 @@
     }
   };
   P.state = function () {
-    return { running: this.running, paused: this.paused, stage: this.stage, phase: this.phase, phases: PHASES, status: this.status, stats: this.stats,
+    return { running: this.running, paused: this.paused, cool: this.coolUntil || 0, coolWhy: this.coolUntil ? this.coolWhy : '', stage: this.stage, phase: this.phase, phases: PHASES, status: this.status, stats: this.stats,
       task: this.task ? { kind: this.task.kind, handle: this.task.handle, net: this.task.net } : null, journal: this.journal.slice(-200),
       cf: this.cfKind, sessionDone: this.sessionDone, dayDone: this.dayDone, gapLeft: Math.max(0, this.gapUntil - this.now()), gapLong: this.gapLong };
   };
@@ -252,7 +253,7 @@
 
   /** Ecart entre deux taches (reglages « écart min / max » et « pause toutes les N tâches »). */
   P.afterDone = function (t) {
-    this.sessionDone++; this.dayDone++;
+    this.sessionDone++; this.dayDone++; this.coolN = 0; this.vblk = null;
     var o = this.o, now = this.now(), ms = 0;
     if (o.pauseEvery > 0 && this.sessionDone % o.pauseEvery === 0) {
       var lo = Math.max(0, o.pauseMin), hi = Math.max(lo, o.pauseMax);
@@ -278,6 +279,15 @@
     for (var i = 0; i < urls.length; i++) { (this.newUrls = this.newUrls || []).push(urls[i]); }
     if (this.o.maxTasks > 0 && this.stats.done >= this.o.maxTasks && !this.task) { this.stop('Objectif atteint : ' + this.stats.done + ' tâche(s)'); return 0; }
     if (this.o.maxPerDay > 0 && this.dayDone >= this.o.maxPerDay && !this.task) { this.stop('Limite quotidienne atteinte (' + this.o.maxPerDay + ')'); return 0; }
+    if (this.coolUntil) {                                         // pause automatique (Instagram a limite l'action) : on attend, puis le bot reprend tout seul
+      var nc = this.now();
+      if (nc < this.coolUntil) {
+        var lc = this.coolUntil - nc, mm = Math.floor(lc / 60000), ss = Math.floor(lc / 1000) % 60;
+        this.setStatus(this.coolWhy + ' : pause, reprise dans ' + (mm > 0 ? mm + ' min ' : '') + ss + ' s');
+        return Math.min(lc, 1000);
+      }
+      this.coolUntil = 0; this.log('Fin de la pause : le bot reprend'); this.emit();
+    }
     return this.stage === 'ig' ? this.tickIg() : this.tickPr();
   };
 
@@ -321,6 +331,7 @@
   };
   P.rowOk = function (r) {
     if (r.net !== 'instagram' || this.skip.has(r.key) || r.places === 0) return false;
+    if (this.hold[r.kind] && this.hold[r.kind] > this.now()) return false;                 // type refuse 3 fois (« en cours de vérification ») : de cote quelques minutes
     return (r.kind === 1 && this.o.follow) || (r.kind === 2 && this.o.like);
   };
   P.newTask = function (p) {
@@ -385,11 +396,27 @@
       if (this.task && this.task.verifyClicked && !this.task.counted) {
         this.task.counted = true; this.stats.done++; this.afterDone(this.task);
         this.log('✔ Tâche envoyée en vérification (' + this.stats.done + ')' + (this.task.handle ? ' @' + this.task.handle : ''));
-      } else if (A.panel && A.panel.key && !this.skip.has(A.panel.key)) {
-        this.skip.add(A.panel.key); this.stats.skipped++;
-        this.log('Déjà en cours de vérification : ligne ignorée' + (A.panel.handle ? ' (@' + A.panel.handle + ')' : ''));
+      } else if (A.panel && this.bannerKey(A, now) && !this.skip.has(this.bannerKey(A, now))) {
+        // la fenetre « en cours de vérification » ne montre pas toujours le @pseudo : on retombe sur la ligne qu'on vient d'ouvrir (sinon plusieurs lignes se partagent la meme cle)
+        var bk = this.bannerKey(A, now);
+        this.skip.add(bk); this.stats.skipped++;
+        this.log('Déjà en cours de vérification : ligne ignorée' + (A.panel.handle ? ' (@' + A.panel.handle + ')' : bk.split('|')[2] ? ' (@' + bk.split('|')[2] + ')' : ''));
+        // le site refuse de commencer ce type de tâche : 3 refus de suite = on le met de cote quelques minutes et on cherche AUTRE CHOSE (defilement, page suivante...)
+        var pk = A.panel.kind;
+        if (pk === 1 || pk === 2) {
+          var b = this.vblk && this.vblk.kind === pk ? this.vblk : (this.vblk = { kind: pk, n: 0 });
+          b.n++;
+          if (b.n >= 3) {
+            this.hold[pk] = now + 3 * 60000; this.vblk = null; this.needTop = true; this.pass = { scrolls: 0, pages: 0, netTried: false };
+            this.log('« Vos abonnements sont en cours de vérification » refusé 3 fois : je laisse les ' + (pk === 1 ? 'abonnements' : 'J’aime') + ' de côté 3 min et je cherche d’autres tâches (défilement, flèche « page suivante »…)');
+          }
+        }
       }
       this.task = null; this.ig = null;
+      // « Afficher d'autres tâches » : au plus 2 appuis de suite ; si la fenetre reste (mise en page large), on choisit une autre ligne / on explore la liste
+      var so = this.so; if (now - so.at > 15000) so.n = 0; so.at = now;
+      if (so.n >= 2) { this.setPhase(0); return this.stepList(A, s, now); }
+      so.n++;
       var gw2 = this.gapWait(now); if (gw2) return gw2;
       this.setStatus('Afficher d’autres tâches…');
       var r2 = await this.press('pr', A.showOther, s, '« Afficher d’autres tâches »');
@@ -409,7 +436,7 @@
 
     // ---------------- fenetre de tache : « Commencer »
     if (A.start) {
-      var why = this.judge(A.panel);
+      var why = this.judge(A.panel) || (A.panel && this.hold[A.panel.kind] > now ? 'type de tâche mis de côté (vérification en cours)' : '');
       if (!why) {
         if (A.startWait || A.start.dis) { this.setStatus('Bouton Commencer en attente…'); return 2000; }
         this.setPhase(1);
@@ -435,6 +462,15 @@
     return this.stepList(A, s, now);
   };
 
+  /** Cle de la ligne dont la fenetre « en cours de vérification » est ouverte : celle de la fenetre si elle montre le @pseudo, sinon celle de la ligne cliquee il y a moins de 30 s. */
+  P.bannerKey = function (A, now) {
+    var p = A.panel; if (!p) return '';
+    if (p.key && p.handle) return p.key;
+    var lr = this.lastRow;
+    if (lr && lr.key && now - lr.at < 30000) return lr.key;
+    return p.key || '';
+  };
+
   P.closeSheet = async function (A, s) {
     this.modalCloses++;
     if (this.modalCloses > 6) { this.modalCloses = 0; this.log('Fenêtre impossible à fermer : rechargement'); await this.a.reload('pr'); return 2000; }
@@ -450,6 +486,7 @@
 
   P.stepVerify = async function (A, s, now) {
     var p = A.panel;
+    this.vblk = null;                                              // le site a accepte la tache : plus de refus « en cours de vérification » de suite
     if (!this.task) {                                           // tache deja commencee (reprise)
       this.task = this.newTask(p || { kind: 0, net: '', handle: '', key: '' }); this.task.started = true; this.task.adopted = true;
       this.log('Tâche en cours reprise' + (p && p.handle ? ' (@' + p.handle + ')' : ''));
@@ -718,7 +755,16 @@
       return 2500;
     }
     if (ig.wasLogin) { ig.wasLogin = false; ig.loads++; this.log('Connexion Instagram faite : rechargement du lien'); await this.a.goto('ig', ig.url); return 1500; }
-    if (on.some(function (i) { return R.isActionBlocked(i.n); })) { this.stop('Instagram a limité l’action (réessayez plus tard, baissez la cadence)'); return 0; }
+    if (on.some(function (i) { return R.isActionBlocked(i.n); })) {
+      // Instagram limite l'action : on ne s'arrete PAS, on fait une PAUSE (de plus en plus longue), puis le bot reprend tout seul ; trop de refus de suite = arret de securite
+      this.coolN++;
+      if (this.coolN > 5) { this.stop('Instagram limite encore l’action après 5 pauses : arrêt de sécurité (réessayez plus tard, baissez la cadence)'); return 0; }
+      var cm = [5, 10, 20, 30, 30][this.coolN - 1];
+      this.coolUntil = now + cm * 60000; this.coolWhy = 'Instagram a limité l’action';
+      this.log('Instagram a limité l’action (« réessayez plus tard ») : pause de ' + cm + ' min, puis le bot reprend tout seul (' + this.coolN + '/5)');
+      this.stage = 'pr'; this.ig = null; await this.a.show('pr'); this.emit();
+      return 1000;
+    }
     if (on.some(function (i) { return R.isUnavailable(i.n); })) { this.log('Profil / publication indisponible : tâche annulée (jamais « Le lien ne fonctionne pas »)'); return this.finishIg(false, 'profil indisponible'); }
     // la page doit etre la CIBLE du lien : l'utilisateur a pu naviguer dans l'onglet, ou Instagram a redirige ailleurs
     if (this.isIg(s.url) && !/\/accounts\/|\/challenge|\/login/.test(s.url) && !R.igSameTarget(ig.url, s.url)) {

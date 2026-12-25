@@ -5,8 +5,8 @@ const http = require('http');
 const { turboPage } = require('./turbo.js');
 
 function startMocks(opt) {
-  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false }, opt || {});
-  const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf };
+  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0 }, opt || {});
+  const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf, limitSeen: 0 };
   const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
   const defaults = [
     { id: 1, kind: 'comment', net: 'instagram', handle: 'c1', places: 5, reward: 0.0057 },
@@ -120,7 +120,7 @@ function renderDetail(){
   const d=$('#detail');const t=data.items.concat(data.current?[data.current]:[]).find(x=>x.id===sel);
   if(!wide()&&!norole)d.setAttribute('role','dialog');else d.removeAttribute('role');
   if(!t){d.innerHTML='<div class="sub">Aucune tâche sélectionnée</div>';return;}
-  if(t.pending){d.innerHTML='<h2>'+kindTitle(t)+'</h2><div class="sub">@'+t.handle+'</div><div class="msg">Vos abonnements sont en cours de vérification</div><button class="primary" id="other">Afficher d\\'autres tâches</button>';document.getElementById('other').onclick=async()=>{await api('/api/other',{id:t.id});sel=null;sheet=false;render();};return;}
+  if(t.pending){d.innerHTML='<h2>'+kindTitle(t)+'</h2><div class="sub">@'+t.handle+'</div><div class="msg">Vos abonnements sont en cours de vérification</div><button class="primary" id="other">Afficher d\\'autres tâches</button>';document.getElementById('other').onclick=async()=>{await api('/api/other',{id:t.id});${opt.otherKeeps ? '' : 'sel=null;sheet=false;'}render();};return;}
   const noun=t.kind==='follow'?'abonnement':t.kind==='like'?"J'aime":'commentaire';
   let h='<div style="display:flex;justify-content:space-between"><h2>'+kindTitle(t)+'</h2><a id="x" style="cursor:pointer" aria-label="Fermer">✕</a></div><div class="sub">@'+t.handle+'</div>';
   h+='<div class="stats"><div><small>RÉCOMPENSE</small>'+money(t.reward)+'</div><div><small>COMPTE</small>@'+t.handle+'</div><div><small>PLACES RESTANTES</small>'+t.places+'</div></div>';
@@ -199,6 +199,7 @@ load();
       if (opt.sideUnlit && !S.sideLit) ev('START-BEFORE-ORANGE');
       if (S.tasks.some(x => x.status === 'running')) { ev('start-refused'); return json(res, { error: 'other' }); }
       if (!t || t.status !== 'open') return json(res, { error: 'gone' });
+      if (opt.blockFollow && t.kind === 'follow') { t.pending = true; ev('start-blocked', { id: t.id }); return json(res, { error: 'verifying' }); }   // « Vos abonnements sont en cours de vérification »
       t.status = 'running'; t.startedAt = Date.now(); ev('start', { id: t.id, kind: t.kind, net: t.net }); return json(res, { ok: 1 });
     }
     if (u.pathname === '/api/link') { ev('link-open', { id: t.id }); return json(res, { url: igUrlOf(t) }); }
@@ -237,6 +238,7 @@ load();
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     const parts = u.pathname.split('/').filter(Boolean);
     ev('ig-visit', { path: u.pathname });
+    if (opt.igLimit && S.limitSeen < opt.igLimit && S.igLoggedIn) { S.limitSeen++; ev('ig-limit'); return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Instagram</title><style>${igCss}</style></head><body><div class="main"><h2>Réessayez plus tard</h2><p>Nous limitons certaines activités pour protéger notre communauté.</p></div></body></html>`); }
     if (!S.igLoggedIn) return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Instagram</title><style>${igCss}</style></head><body>${igLoginWall}</body></html>`);
     if (parts[0] === 'reel') {                         /* reel : coeur dans la colonne de DROITE, bouton « icone + compteur » */
       const pid = parts[1];

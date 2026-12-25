@@ -8,7 +8,7 @@ function makeElectron(browser) {
   const log = { views: [], perms: 0, parts: [], attached: 0 };
   class FakeWC {
     constructor(pageP) {
-      this.pageP = pageP; this.page = null; this.ctx = null; this.h = {}; this.destroyed = false; this.att = false; this.sess = null; this.title = ''; this.hist = 0; this.loading = false; this.openHandler = null;
+      this.zoom = 1; this.zooms = []; this.view = null; this.pageP = pageP; this.page = null; this.ctx = null; this.h = {}; this.destroyed = false; this.att = false; this.sess = null; this.title = ''; this.hist = 0; this.loading = false; this.openHandler = null;
       this.debugger = {
         attach: v => { if (this.att) throw new Error('Another debugger is already attached to this WebContents'); if (v !== '1.3') throw new Error('bad version'); this.att = true; log.attached++; },
         detach: () => { this.att = false; this.sess = null; },
@@ -26,6 +26,7 @@ function makeElectron(browser) {
         });
       });
     }
+    setZoomFactor(z) { this.zoom = z; this.zooms.push(z); if (this.view) this.view._viewport(); }      // comme Electron : le viewport CSS = taille de la vue / zoom
     on(e, f) { (this.h[e] = this.h[e] || []).push(f); }
     emit(e, ...a) { (this.h[e] || []).forEach(f => f({ preventDefault() {} }, ...a)); }
     setWindowOpenHandler(f) { this.openHandler = f; }
@@ -38,9 +39,10 @@ function makeElectron(browser) {
     constructor(o) {
       this.opts = o; log.views.push(this); log.parts.push(o.webPreferences.partition); this.bounds = null;
       this.ready = browser.newContext({ viewport: { width: 800, height: 600 } }).then(async ctx => { this.ctx = ctx; this.webContents.ctx = ctx; this.page = await ctx.newPage(); return this.page; });
-      this.webContents = new FakeWC(this.ready);
+      this.webContents = new FakeWC(this.ready); this.webContents.view = this;
     }
-    setBounds(b) { this.bounds = b; if (b.x < OFF / 2 && this.page) this.page.setViewportSize({ width: b.width, height: b.height }).catch(() => {}); }
+    _viewport() { const b = this.bounds, z = this.webContents.zoom || 1; if (b && b.x < OFF / 2 && this.page) this.page.setViewportSize({ width: Math.max(50, Math.round(b.width / z)), height: Math.max(50, Math.round(b.height / z)) }).catch(() => {}); }
+    setBounds(b) { this.bounds = b; this._viewport(); }
   }
   const win = { children: [], isDestroyed: () => false, contentView: { addChildView(v) { win.children.push(v); }, removeChildView(v) { win.children = win.children.filter(x => x !== v); } } };
   const session = { fromPartition: p => ({ setPermissionRequestHandler(f) { log.perms++; this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p }) };

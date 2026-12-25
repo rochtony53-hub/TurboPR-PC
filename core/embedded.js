@@ -17,6 +17,18 @@ const PROBE_JS = require('./pagescript.js').probe;
 const OFF = 100000;                                   // une vue non affichee est posee tres loin a droite : elle reste « visible » pour Chromium (aucun gel des minuteurs)
 const KEYS = { pr: 'PR.SOCIAL', ig: 'Instagram' };
 
+/** « Fenetre virtuelle » : le site est toujours dessine comme sur un ecran d'au moins VIRT_W × VIRT_H pixels (mise en page LARGE : menu a gauche, liste, panneau de la tache,
+ *  pagination visibles), puis REDUIT (zoom du navigateur) pour tenir dans la case, grande ou petite : on voit le site entier, avec un curseur proportionnellement petit.
+ *  Les coordonnees des clics du robot sont des pixels CSS : elles restent justes quand le zoom change (verifie sur un vrai Chromium). */
+const VIRT_W = 1100, VIRT_H = 560, ZMIN = 0.3;
+function fitZoom(w, h) {
+  if (!isFinite(w) || !isFinite(h) || w <= 0 || h <= 0) return 1;
+  let z = Math.min(1, w / VIRT_W, h / VIRT_H);
+  if (z > 0.97) return 1;
+  z = Math.max(ZMIN, z);
+  return Math.round(z * 1000) / 1000;
+}
+
 class EmbeddedManager extends EventEmitter {
   /** opt : { electron: { WebContentsView, session }, getWindow(), prUrl, igUrl, prMatch, igMatch, parts: { pr, ig }, log, gate, version } */
   constructor(opt) {
@@ -24,7 +36,7 @@ class EmbeddedManager extends EventEmitter {
     this.o = Object.assign({ prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', prMatch: 'pr.social', igMatch: 'instagram.com',
       parts: { pr: 'persist:prsocial', ig: 'persist:instagram' }, log: () => {}, gate: null, getWindow: () => null, version: '' }, opt || {});
     this.views = { pr: null, ig: null }; this.dbg = { pr: false, ig: false }; this.active = 'pr'; this.rect = null; this.shown = false;
-    this.capture = false; this.newWins = []; this.lastError = ''; this.created = false;
+    this.capture = false; this.newWins = []; this.lastError = ''; this.created = false; this.zoomNow = { pr: 0, ig: 0 };
   }
   log(m) { try { this.o.log(m); } catch (e) { /* ignore */ } }
   _win() { const w = this.o.getWindow(); return w && !(w.isDestroyed && w.isDestroyed()) ? w : null; }
@@ -67,6 +79,8 @@ class EmbeddedManager extends EventEmitter {
   _hook(k, wc) {
     const st = () => this._state(k);
     ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated'].forEach(ev => { try { wc.on(ev, st); } catch (e) { /* ignore */ } });
+    // le zoom peut etre remis a 100 % par une navigation (autre origine) : on le reapplique
+    ['dom-ready', 'did-navigate', 'did-finish-load'].forEach(ev => { try { wc.on(ev, () => { this.zoomNow[k] = 0; this._zoom(k); }); } catch (e) { /* ignore */ } });
     // liens « nouvelle fenetre » (window.open / target=_blank) : refuses ; pendant une tache, l'adresse est donnee au robot, sinon elle s'ouvre dans la meme vue
     wc.setWindowOpenHandler(d => {
       const url = String((d && d.url) || '');
@@ -110,10 +124,18 @@ class EmbeddedManager extends EventEmitter {
     this.shown = !!show;
     this._apply();
   }
+  /** Zoom de la vue k pour que le site tienne en entier dans la case (voir fitZoom). */
+  _zoom(k) {
+    const wc = this._wc(k); if (!wc || !this.rect || typeof wc.setZoomFactor !== 'function') return;
+    const z = fitZoom(this.rect.width, this.rect.height);
+    if (this.zoomNow[k] === z) return;
+    try { wc.setZoomFactor(z); this.zoomNow[k] = z; } catch (e) { /* ignore */ }
+  }
   _apply() {
     const r = this.rect || { x: 0, y: 0, width: 800, height: 600 };
     for (const k of ['pr', 'ig']) {
       const v = this.views[k]; if (!v) continue;
+      this._zoom(k);
       const on = this.shown && !!this.rect && k === this.active;
       try { v.setBounds(on ? r : { x: OFF, y: r.y, width: r.width, height: r.height }); } catch (e) { /* ignore */ }
     }
@@ -161,7 +183,7 @@ class EmbeddedManager extends EventEmitter {
 
   status() {
     const tab = k => { const wc = this._wc(k); return wc ? { url: wc.getURL(), title: wc.getTitle() } : null; };
-    return { connected: this.isConnected(), browser: 'Chromium intégré' + (this.o.version ? ' ' + this.o.version : ''), port: 0, pr: tab('pr'), ig: tab('ig'), error: this.lastError, embedded: true, active: this.active };
+    return { connected: this.isConnected(), browser: 'Chromium intégré' + (this.o.version ? ' ' + this.o.version : ''), port: 0, pr: tab('pr'), ig: tab('ig'), error: this.lastError, embedded: true, active: this.active, zoom: this.zoomNow.pr || 1 };
   }
   /** Le robot se detache (les vues restent ouvertes : c'est le navigateur de l'utilisateur). */
   disconnect() { for (const k of ['pr', 'ig']) { const wc = this._wc(k); this.dbg[k] = false; try { if (wc && wc.debugger.isAttached()) wc.debugger.detach(); } catch (e) { /* ignore */ } } this.newWins = []; }
@@ -179,4 +201,4 @@ class EmbeddedManager extends EventEmitter {
   }
 }
 
-module.exports = { EmbeddedManager, OFF };
+module.exports = { EmbeddedManager, OFF, fitZoom, VIRT_W, VIRT_H };

@@ -186,6 +186,22 @@ let INDEX = '';
   await page.click('#cntSeg [data-n="1"]'); await page.waitForTimeout(200);
   ck('re-cliquer « 1 » ne change rien', (await nChips()) === 1);
 
+  // ---- v0.4.2 : page Robot centrée sur le navigateur : panneaux de gauche compacts, masquables
+  const stW = () => page.$eval('.stage', e => Math.round(e.getBoundingClientRect().width));
+  const colW = () => page.$eval('.col-l', e => Math.round(e.getBoundingClientRect().width));
+  const conH = () => page.$eval('.con', e => Math.round(e.getBoundingClientRect().height));
+  const w1 = await stW(), cw = await colW(), ch = await conH();
+  ck('page Robot : colonne de gauche compacte (≤ 275 px), scène large (> 3× la colonne), console basse (≤ 130 px)', cw <= 275 && w1 > cw * 3 && ch <= 130, JSON.stringify([cw, w1, ch]));
+  ck('bouton « Panneaux » actif (panneaux visibles)', await page.$eval('#bPanels', e => e.classList.contains('on') && e.getAttribute('aria-pressed') === 'true'));
+  await page.click('#bPanels'); await page.waitForTimeout(400);
+  const w2 = await stW();
+  ck('« Panneaux » masqués : Préparation / Séquence / Canaux cachés, la scène prend toute la largeur', !(await vis('#pPrep')) && w2 > w1 + 200 && !(await page.$eval('#bPanels', e => e.classList.contains('on'))), JSON.stringify([w1, w2]));
+  await page.reload(); await page.waitForTimeout(900);
+  ck('après rechargement : panneaux toujours masqués (choix gardé)', !(await vis('#pPrep')) && (await stW()) > w1 + 200);
+  await page.click('#bPanels'); await page.waitForTimeout(400);
+  ck('« Panneaux » réaffichés', (await vis('#pPrep')) && (await stW()) === w1, JSON.stringify([w1, await stW()]));
+  await shot('12-robot-compact');
+
   // ---- fenêtres étroites : le sélecteur ne déborde pas
   for (const [w, h] of [[1320, 860], [820, 700], [420, 820], [360, 700]]) {
     await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(150);

@@ -211,7 +211,7 @@ let INDEX = '';
   const box0 = await page.$eval('.stage', e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; });
   await page.click('#bMax'); await page.waitForTimeout(350);
   const box1 = await page.$eval('.stage', e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; });
-  ck('Agrandir : l’aperçu prend presque toute la fenêtre', await page.$eval('#app', e => e.classList.contains('maxed')) && box1[0] > 1200 && box1[1] > 600 && box1[0] > box0[0] * 1.5, JSON.stringify([box0, box1]));
+  ck('Agrandir : l’aperçu prend presque toute la fenêtre', await page.$eval('#app', e => e.classList.contains('maxed')) && box1[0] > 1200 && box1[1] > 600 && box1[0] > box0[0] * 1.25, JSON.stringify([box0, box1]));      // v0.4.2 : la scène normale est déjà plus large (panneaux de gauche compacts)
   ck('Agrandir : les autres panneaux sont cachés, la barre du haut reste', !(await vis('#pPrep')) && !(await vis('#nav')) && (await vis('#bStart')));
   await page.waitForTimeout(1300); ck('Agrandir : captures en meilleure qualité (75)', calls.shots.includes(75), JSON.stringify(calls.shots.slice(-4)));
   await shot('05-agrandi');
@@ -221,7 +221,7 @@ let INDEX = '';
   ck('F11 : plein écran demandé à l’application + aperçu agrandi', calls.fullscreen[calls.fullscreen.length - 1] === true && await page.$eval('#app', e => e.classList.contains('maxed')));
   await page.keyboard.press('Escape'); await page.waitForTimeout(250);
   ck('Échap : quitte aussi le plein écran', calls.fullscreen[calls.fullscreen.length - 1] === false && !(await page.$eval('#app', e => e.classList.contains('maxed'))));
-  await page.dblclick('.stage .sh', { position: { x: 640, y: 12 } }); await page.waitForTimeout(200);
+  await page.dblclick('.stage .sh', { position: { x: 500, y: 12 } }); await page.waitForTimeout(200);
   ck('double-clic sur la barre de l’aperçu : agrandit', await page.$eval('#app', e => e.classList.contains('maxed')));
   await page.click('#bMax'); await page.waitForTimeout(200);
 

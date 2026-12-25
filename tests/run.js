@@ -26,7 +26,7 @@ async function scenario(browser, name, o) {
   clearTimeout(guard);
   console.log(`\n■ ${name}  [${o.view.width}×${o.view.height}]  ${((Date.now() - t0) / 1000).toFixed(1)} s réelles  → faites=${bot.stats.done} annulées=${bot.stats.cancelled} ignorées=${bot.stats.skipped} erreurs=${bot.stats.errors}`);
   try { o.check(m, bot, a); } catch (e) { fail++; console.log('  ✗ exception dans la vérification : ' + e.message); }
-  if (process.env.VERBOSE) console.log(bot.journal.slice(-60).join('\n'));
+  if (process.env.VERBOSE) console.log(bot.journal.slice(-(+process.env.VERBOSE_N || 60)).join('\n'));
   await ctx.close(); m.close();
   return { m, bot };
 }
@@ -90,6 +90,36 @@ const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
   await scenario(browser, 'Suivre ignoré la 1re fois (flaky) : retour au profil puis nouvel appui', { view: WIDE, mock: { flaky: true }, bot: { maxTasks: 1, like: false }, check(m, bot) {
     ck('1 tâche faite', bot.stats.done === 1, 'faites=' + bot.stats.done);
     ck('1er appui sans effet vu', m.count('follow-ignored') >= 1);
+    forbidden(m);
+  } });
+  // ---- v0.4.2 : « Vos abonnements sont en cours de vérification » refusé : on cherche d'autres tâches (défilement, page suivante), sans marteler « Afficher d'autres tâches »
+  const MANYF = []; for (let i = 1; i <= 12; i++) MANYF.push({ id: 100 + i, kind: 'follow', net: 'instagram', handle: 'b' + i, places: 9, reward: 0.002 });
+  MANYF.push({ id: 201, kind: 'like', net: 'instagram', handle: 'l1', post: 'p1', places: 9, reward: 0.001 }, { id: 202, kind: 'like', net: 'instagram', handle: 'l2', post: 'p2', places: 9, reward: 0.001 });
+  for (const keeps of [false, true]) {
+    await scenario(browser, 'Vérification en cours refusée 3 fois' + (keeps ? ' (la fenêtre RESTE ouverte après « Afficher d’autres tâches »)' : '') + ' : autres tâches via défilement + page suivante', { view: WIDE, mock: { blockFollow: true, otherKeeps: keeps, tasks: MANYF, pageSize: 5 }, bot: { maxTasks: 2 }, limit: 150000, check(m, bot) {
+      ck('2 J’aime faits (les abonnements étaient refusés)', bot.stats.done === 2 && m.S.igLiked.has('p1') && m.S.igLiked.has('p2'), 'faites=' + bot.stats.done);
+      ck('refus « en cours de vérification » : au plus 3, puis le type est mis de côté (pas de marteau sur les 12 abonnements)', m.count('start-blocked') >= 1 && m.count('start-blocked') <= 3, 'refus=' + m.count('start-blocked'));
+      ck('seuls les J’aime ont été commencés', JSON.stringify(starts(m).sort()) === JSON.stringify([201, 202]), JSON.stringify(starts(m)));
+      ck('« Afficher d’autres tâches » : jamais plus de 8 appuis au total', m.count('show-other') <= 8, 'appuis=' + m.count('show-other'));
+      ck('le journal dit : refusé 3 fois → d’autres tâches', bot.journal.some(l => /refusé 3 fois/.test(l)));
+      ck('la liste a été parcourue (page suivante utilisée)', bot.journal.some(l => /Page suivante de la liste/.test(l)));
+      forbidden(m);
+    } });
+  }
+  // ---- v0.4.2 : Instagram limite l'action → PAUSE puis reprise automatique (au lieu d'arrêter le bot)
+  await scenario(browser, 'Instagram limite l’action une fois : pause 5 min puis le bot reprend et finit', { view: WIDE, clock: 40, mock: { igLimit: 1 }, bot: { maxTasks: 1 }, limit: 150000, check(m, bot) {
+    ck('Instagram a bien limité l’action une fois', m.count('ig-limit') === 1);
+    ck('journal : pause de 5 min annoncée, puis « Fin de la pause »', bot.journal.some(l => /pause de 5 min/.test(l)) && bot.journal.some(l => /Fin de la pause/.test(l)));
+    ck('le bot n’a PAS été arrêté : 1 tâche faite après la pause', bot.stats.done === 1, 'faites=' + bot.stats.done);
+    ck('aucun « Arrêt : Instagram a limité »', !bot.journal.some(l => /Arrêt : Instagram/.test(l)));
+    ck('compteur de pauses remis à zéro après la tâche réussie', bot.coolN === 0, 'coolN=' + bot.coolN);
+    forbidden(m);
+  } });
+  await scenario(browser, 'Instagram limite toujours : pauses 5, 10, 20, 30, 30 min puis arrêt de sécurité', { view: WIDE, clock: 1500, mock: { igLimit: 99 }, bot: { maxTasks: 3 }, limit: 150000, check(m, bot) {
+    const pauses = bot.journal.filter(l => /pause de \d+ min/.test(l)).map(l => +/pause de (\d+) min/.exec(l)[1]);
+    ck('5 pauses croissantes 5,10,20,30,30', JSON.stringify(pauses) === JSON.stringify([5, 10, 20, 30, 30]), JSON.stringify(pauses));
+    ck('puis arrêt de sécurité', !bot.running && bot.journal.some(l => /arrêt de sécurité/.test(l)));
+    ck('aucune tâche comptée', bot.stats.done === 0);
     forbidden(m);
   } });
   await browser.close();

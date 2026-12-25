@@ -1,7 +1,7 @@
 {
   "name": "prbot-pc",
   "productName": "TurboPR PC",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "TurboPR PC : robot de bureau Windows pour PR.SOCIAL (abonnements et J'aime Instagram) : navigateur intégré (1 à 4) ou Chrome / Edge / Brave",
   "main": "main.js",
   "private": true,

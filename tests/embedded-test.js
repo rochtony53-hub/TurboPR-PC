@@ -49,7 +49,18 @@ const { makeElectron } = require('./fake-electron.js');
     mgr.layout({ x: 400, y: 100, width: 900, height: 600 }, true);
     await wait(300);
     const dims = await mgr.send('ig', 'Runtime.evaluate', { expression: 'innerWidth+"x"+innerHeight', returnByValue: true });
-    ck('la page voit la taille de la scène (900×600)', dims.result.value === '900x600', dims.result.value);
+    ck('scène 900×600 < 1100×560 : zoom 0,818 → la page voit une fenêtre virtuelle de 1100×733 (mise en page LARGE)', dims.result.value === '1100x733' && vi.webContents.zoom === 0.818, dims.result.value + ' zoom=' + vi.webContents.zoom);
+    // plusieurs tailles : site entier visible (≥ 1100×560) ; grande scène = zoom 1 (rien ne change) ; case de grille minuscule = zoom réduit mais plancher 0,3
+    const FZ = require('../core/embedded.js').fitZoom;
+    ck('fitZoom : 1366×700 → 1 ; 1100×560 → 1 ; 1250×430 → 0,768 ; 650×255 → 0,455 ; 120×80 → plancher 0,3', FZ(1366, 700) === 1 && FZ(1100, 560) === 1 && FZ(1250, 430) === 0.768 && FZ(650, 255) === 0.455 && FZ(120, 80) === 0.3, [FZ(1250, 430), FZ(650, 255), FZ(120, 80)].join());
+    mgr.layout({ x: 400, y: 100, width: 640, height: 250 }, true); await wait(300);
+    const dsm = await mgr.send('ig', 'Runtime.evaluate', { expression: 'innerWidth+"x"+innerHeight', returnByValue: true });
+    const [dw, dh] = dsm.result.value.split('x').map(Number);
+    ck('petite case 640×250 : la page voit au moins 1100×560 (site entier : menu, liste, panneau)', dw >= 1100 && dh >= 560, dsm.result.value + ' zoom=' + vi.webContents.zoom);
+    ck('… les deux vues (PR.SOCIAL et Instagram) ont le même zoom', vi.webContents.zoom === vp.webContents.zoom && vi.webContents.zoom < 1);
+    const nz = vi.webContents.zooms.length; mgr.layout({ x: 400, y: 100, width: 640, height: 250 }, true);
+    ck('même taille : le zoom n’est pas réappliqué (pas de clignotement)', vi.webContents.zooms.length === nz);
+    mgr.layout({ x: 400, y: 100, width: 900, height: 600 }, true); await wait(300);
     // jeton
     gateMsg = 'Jeton requis : collez votre jeton';
     e = null; try { await mgr.send('pr', 'Runtime.evaluate', { expression: '1' }); } catch (x) { e = x.message; }
@@ -81,7 +92,7 @@ const { makeElectron } = require('./fake-electron.js');
   }
 
   // ===== 2. le vrai robot pilote le navigateur intégré =====
-  for (const [label, mockOpt, max, check] of [
+  for (const [label, mockOpt, max, check, rect] of [
     ['flux complet (3 tâches)', {}, 3, (m, bot) => {
       ck('3 tâches faites', bot.stats.done === 3, 'faites=' + bot.stats.done);
       ck('abonnements / J’aime Instagram faits, rien d’autre', m.S.igFollowed.size + m.S.igLiked.size === 3, m.S.igFollowed.size + '/' + m.S.igLiked.size);
@@ -91,12 +102,20 @@ const { makeElectron } = require('./fake-electron.js');
     ['menu « Gagner » puis actualisation « Mes tâches » › « Tâches »', { nav: true, startView: 'dash', emptyUntilRefresh: true }, 2, (m, bot) => {
       ck('2 tâches faites', bot.stats.done === 2, 'faites=' + bot.stats.done);
       ck('menu « Gagner » et « Mes tâches » utilisés, jamais « Travailler / TÂCHE »', m.count('nav-tasks') >= 1 && m.count('nav-history') >= 1 && m.count('refreshed') >= 1 && m.count('TOP-TRAVAILLER-CLICKED') === 0);
-    }]
+    }],
+    ['PETITE case 640×250 (zoom réduit, site entier visible) : flux complet', {}, 3, (m, bot) => {
+      ck('3 tâches faites dans une case minuscule', bot.stats.done === 3, 'faites=' + bot.stats.done);
+      ck('jamais « Le lien ne fonctionne pas » / jamais « Vérifier » sans action', m.count('BROKEN-LINK-CLICKED') === 0 && m.count('VERIFY-WITHOUT-ACTION') === 0);
+    }, { width: 640, height: 250 }],
+    ['PETITE case 420×230 : « en cours de vérification » refusé → J’aime via défilement + page suivante', { blockFollow: true, pageSize: 5, tasks: (() => { const T = []; for (let i = 1; i <= 12; i++) T.push({ id: 100 + i, kind: 'follow', net: 'instagram', handle: 'b' + i, places: 9, reward: 0.002 }); T.push({ id: 201, kind: 'like', net: 'instagram', handle: 'l1', post: 'p1', places: 9, reward: 0.001 }, { id: 202, kind: 'like', net: 'instagram', handle: 'l2', post: 'p2', places: 9, reward: 0.001 }); return T; })() }, 2, (m, bot) => {
+      ck('2 J’aime faits', bot.stats.done === 2 && m.S.igLiked.has('p1') && m.S.igLiked.has('p2'), 'faites=' + bot.stats.done);
+      ck('au plus 3 refus puis types de côté ; page suivante utilisée', m.count('start-blocked') <= 3 && bot.journal.some(l => /Page suivante de la liste/.test(l)), 'refus=' + m.count('start-blocked'));
+    }, { width: 420, height: 230 }]
   ]) {
     const m = await startMocks(mockOpt); const { E, win, log } = makeElectron(browser);
     const mgr = new EmbeddedManager({ electron: E, getWindow: () => win, prUrl: m.prUrl, igUrl: m.igUrl });
     await mgr.launch(); await Promise.all(log.views.map(v => v.ready)); await wait(500); await mgr.attach();
-    mgr.layout({ x: 400, y: 100, width: 1100, height: 650 }, true); await wait(300);
+    mgr.layout({ x: 400, y: 100, width: rect ? rect.width : 1100, height: rect ? rect.height : 650 }, true); await wait(300);
     const a = new ChromeAdapter(mgr, { scale: 10, cursor: true, rnd: () => 0.5, ui: { show: t => {} } });
     const bot = new Bot(a, { prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, speed: 1, rnd: () => 0.5, maxTasks: max });
     const guard = setTimeout(() => bot.stop('délai du test dépassé'), 120000);

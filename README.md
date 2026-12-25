@@ -1,9 +1,9 @@
-# TurboPR PC (version Windows) — 0.4.1
+# TurboPR PC (version Windows) — 0.4.2
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
-> **v0.4.1 — non testé sur un vrai Windows, dans un vrai Electron, ni sur le vrai PR.SOCIAL / Instagram** (rien de tout cela n'est joignable depuis l'environnement où il a été écrit).
+> **v0.4.2 — non testé sur un vrai Windows, dans un vrai Electron, ni sur le vrai PR.SOCIAL / Instagram** (rien de tout cela n'est joignable depuis l'environnement où il a été écrit).
 > Ce qui a été testé : le « cerveau » (`core/`), le jeton (jetons créés par le vrai code Java de TurboBot, clé de TEST), le pilotage d'un **vrai Chromium** contre de **faux** sites dessinés d'après vos captures,
 > l'interface (vraie page, faux pont `window.prbot`), `main.js` / `preload.js` (faux module `electron` + vrai Chromium) et l'embarquement des vues (fausses `WebContentsView` portées par un vrai Chromium). Voir « Tests ».
 
@@ -13,6 +13,9 @@ mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION �
 - **Chrome / Edge / Brave** (au choix, ou « Autre navigateur » + chemin) : le robot pilote le vrai navigateur dans un profil à part (`%APPDATA%\TurboPR PC\chrome-profile`, `chrome-profile-2`…), port local `127.0.0.1:9223` (+1 par navigateur). **C'est le seul mode qui permet la connexion Google et les extensions** (Google refuse la connexion dans un navigateur intégré, et Electron ne charge pas les extensions Chrome) ; vous y installez vos extensions et vous connectez à Google normalement.
 
 ## Plusieurs navigateurs (1 par défaut, 4 au maximum)
+- **v0.4.2 — site entier visible, même dans une petite case** : le navigateur intégré dessine toujours le site comme sur un écran d'au moins 1100×560 (mise en page LARGE : menu à gauche, liste, panneau de la tâche, pagination) puis le **réduit** (zoom) pour tenir dans la case ; le curseur du robot est réduit dans la même proportion. Les clics du robot restent justes (coordonnées CSS, vérifié sur un vrai Chromium). Page Robot : panneaux de gauche compacts (≈ 260 px), console basse, bouton **Panneaux** pour les masquer et donner toute la largeur au navigateur.
+- **v0.4.2 — « Vos abonnements sont en cours de vérification »** : après 3 refus de suite, le robot met ce type de tâche de côté 3 min et cherche autre chose (défilement de la liste, flèche « page suivante », page suivante…) ; « Afficher d'autres tâches » n'est plus pressé en boucle.
+- **v0.4.2 — pause automatique quand Instagram limite l'action** (« réessayez plus tard ») : au lieu d'arrêter le robot, pause de 5, 10, 20, 30, 30 min (compte à rebours dans l'état), puis **reprise automatique** ; arrêt de sécurité après 5 pauses de suite sans tâche réussie.
 - **v0.4.1 — « Comptes en même temps : 1 · 2 · 3 · 4 »** (barre des navigateurs) : un seul choix. Cliquer **3** ouvre 3 navigateurs (profils et sessions séparés), les affiche tous (2 en haut, le 3e en bas sur toute la largeur) ; **Tout démarrer** lance les 3 robots en même temps. Même chose pour 2 et 4. Le choix est gardé. Pour réduire (4 → 3…), les robots des navigateurs retirés doivent être arrêtés (sinon le changement est refusé avec un message) ; le navigateur 1 n'est jamais retiré. Test : `tests/count-test.js` (2, 3 puis 4 robots réellement simultanés, chacun sur son faux compte).
 - Au départ **1 navigateur**. Bouton **« + Ajouter un navigateur »** (jusqu'à 4). Chacun a **son site (PR.SOCIAL ou TurboAbonnés) et son Instagram**, sa session / son profil, **son propre robot** (même fonctionnement), **ses propres réglages** et ses statistiques ; un nouveau navigateur démarre avec les réglages du 1er puis devient indépendant.
 - **Un seul jeton** pour tout le logiciel.
@@ -66,7 +69,7 @@ Interdits : **jamais** « Le lien ne fonctionne pas », jamais de déconnexion, 
 
 ## Construire l'installateur (GitHub Actions, depuis Termux)
 ```
-cd ~/TurboPR-PC && git add -A && git commit -m "TurboPR PC 0.4.1" && git push
+cd ~/TurboPR-PC && git add -A && git commit -m "TurboPR PC 0.4.2" && git push
 gh run watch
 rm -rf ~/tmp-exe && gh run download -n prbot-pc-win -D ~/tmp-exe
 ```

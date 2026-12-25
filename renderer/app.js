@@ -16,8 +16,8 @@
   var noop = function () { /* ignore */ };
 
   // ================================================================ les navigateurs (instances)
-  var insts = {}, G = { count: 1, sel: '1', grid: false };
-  try { var gj = JSON.parse(storage.getItem('prbot-global') || '{}'); if (gj.count >= 1 && gj.count <= MAX) G.count = gj.count | 0; if (IDS.indexOf(gj.sel) >= 0 && gj.sel <= String(G.count)) G.sel = gj.sel; G.grid = !!gj.grid && G.count > 1; } catch (e) { /* neuf */ }
+  var insts = {}, G = { count: 1, sel: '1', grid: false, nopan: false };
+  try { var gj = JSON.parse(storage.getItem('prbot-global') || '{}'); if (gj.nopan === true) G.nopan = true; if (gj.count >= 1 && gj.count <= MAX) G.count = gj.count | 0; if (IDS.indexOf(gj.sel) >= 0 && gj.sel <= String(G.count)) G.sel = gj.sel; G.grid = !!gj.grid && G.count > 1; } catch (e) { /* neuf */ }
   function saveG() { try { storage.setItem('prbot-global', JSON.stringify(G)); } catch (e) { /* ignore */ } }
 
   function Inst(id) {
@@ -294,7 +294,7 @@
       var b = box.querySelector('[data-id="' + inst.id + '"]'); if (!b) return;
       var run = runningOf(inst), st = inst.last;
       b.classList.toggle('on', isSel(inst)); b.setAttribute('aria-selected', isSel(inst) ? 'true' : 'false');
-      b.querySelector('.led').setAttribute('data-s', run ? (st && st.paused ? 'warn' : 'ok') : (inst.chromeSt && inst.chromeSt.connected ? 'off' : 'off'));
+      b.querySelector('.led').setAttribute('data-s', run ? (st && (st.paused || st.cool) ? 'warn' : 'ok') : (inst.chromeSt && inst.chromeSt.connected ? 'off' : 'off'));
       b.querySelector('em').textContent = run ? String(st ? st.sessionDone : 0) : '';
       b.title = chipLabel(inst) + (run ? ' : robot en marche' : '');
     });
@@ -341,7 +341,7 @@
       var c = $('gridBox').querySelector('.gcell[data-id="' + inst.id + '"]'); if (!c) return;
       var st = inst.last, run = runningOf(inst);
       c.classList.toggle('sel', isSel(inst));
-      c.querySelector('.led').setAttribute('data-s', run ? (st && st.paused ? 'warn' : 'ok') : 'off');
+      c.querySelector('.led').setAttribute('data-s', run ? (st && (st.paused || st.cool) ? 'warn' : 'ok') : 'off');
       c.querySelector('.gs').textContent = st ? String(st.status || '').slice(0, 46) : '';
       var gsel = c.querySelector('.gsite'); gsel.value = inst.P().site; gsel.disabled = run;
       Array.prototype.forEach.call(c.querySelectorAll('.gt[data-t="pr"]'), function (b) { b.textContent = siteOf(inst).short; b.title = siteOf(inst).name; });
@@ -510,6 +510,10 @@
     if (full && !maxed) setMaxed(true);
     syncLayout();
   }
+  /** Masque / affiche les panneaux de gauche (Préparation, Séquence, Canaux) : le navigateur prend alors toute la largeur. */
+  function applyPan() { $('vBot').classList.toggle('nopan', !!G.nopan); $('bPanels').classList.toggle('on', !G.nopan); $('bPanels').setAttribute('aria-pressed', G.nopan ? 'false' : 'true'); }
+  $('bPanels').onclick = function () { G.nopan = !G.nopan; saveG(); applyPan(); syncLayout(); };
+  applyPan();
   $('bMax').onclick = function () { setMaxed(!maxed); };
   $('bFull').onclick = function () { setFull(!full); };
   document.querySelector('.stage .sh').addEventListener('dblclick', function (e) { if (e.target.closest('button')) return; setMaxed(!maxed); });
