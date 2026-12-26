@@ -150,6 +150,18 @@
   function isPrListHead(t) {
     return t.includes('tâches \u00b7') || t.includes('taches \u00b7') || t === 'tri' || t === 'type' || t === 'les mieux payées' || t.startsWith('tri ') || t.startsWith('type ');
   }
+  /** Reperes de la PAGE « Tâches » de TurboAbonnés (en-tete : « 0 / 350 aujourd'hui », « ouvertes », « Tous les réseaux · 8 tâches », « Comment fonctionne cette page »…) : meme sans aucune ligne visible (liste sous le pli), la page est reconnue. */
+  function turboListMark(t) {
+    if (!t || t.length > 90) return '';
+    if (/^tous les r[ée]seaux\b/.test(t) || /\br[ée]seaux\s*[\u00b7\u2022|-]\s*\d+\s+t[aâ]ches?\b/.test(t)) return 'tous';
+    if (/^\d+\s+t[aâ]ches?$/.test(t)) return 'tous';
+    if (t === 'ouvertes' || /^\d+\s+ouvertes?$/.test(t)) return 'ouv';
+    if (t === "aujourd'hui" || /^\d+\s*\/\s*\d+\s+aujourd'hui$/.test(t)) return 'auj';
+    if (t === 'en v\u00e9rification' || t === 'en verification') return 'ver';
+    if (t.startsWith('comment fonctionne cette page') || t.startsWith('choisis une t\u00e2che dans la liste') || t.startsWith('choisissez une t\u00e2che dans la liste')) return 'aide';
+    if (/^(tout|tous)\s+\d+$/.test(t) || /^(tiktok|instagram|youtube|facebook)(\s+\d+|\s*\u00b7\s*lien)$/.test(t)) return 'chip';
+    return '';
+  }
   function isPrMarker(t) {
     return isTaskTitle(t) || isNext(t) || isVerify(t) || isStart(t) || isPrRunningBanner(t) || isPrListHead(t) ||
       t === 'portefeuille' || t === 'mes tâches' || t === 'récompense' || t === 'places restantes' || t.startsWith('nous vérifions nous-mêmes') ||
@@ -233,7 +245,7 @@
   return {
     igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
     isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
-    isHistoryMarker, isTasksTab, isGagnerNav, isMesTachesNav, isWorkTop, historyScore, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker,
+    isHistoryMarker, isTasksTab, isGagnerNav, isMesTachesNav, isWorkTop, historyScore, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker, turboListMark,
     isIgDismiss, isFollowAnyway, isKnowSheet, isRestricted, isOwnAccountLabel, isShowOther, isRowTail, isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage
   };
 });

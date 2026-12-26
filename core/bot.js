@@ -162,7 +162,10 @@
     A.tasksTab = pick(on, R.isTasksTab);
     A.history = R.historyScore(on.map(function (i) { return i.n; })) >= 2 && !A.start && !A.verify && !A.next;
     A.modal = (s.dialogs && s.dialogs.length > 0) || A.coveredTitles > 0;
-    A.known = !!(anchor || A.rows.length || A.banner || A.cont || A.noTasks || A.pager || A.endOfList || A.history);
+    // page « Tâches » de TurboAbonnés reconnue par son en-tete (au moins 2 reperes differents), meme si la liste est entierement sous le pli : on la FAIT DEFILER au lieu de tourner sur le menu
+    var tm = {}; on.forEach(function (i) { var k = R.turboListMark(i.n); if (k) tm[k] = 1; });
+    A.turboList = Object.keys(tm).length >= 2 && !A.history;
+    A.known = !!(anchor || A.turboList || A.rows.length || A.banner || A.cont || A.noTasks || A.pager || A.endOfList || A.history);
     return A;
   }
 
@@ -318,7 +321,14 @@
     var dy = (it.y < sc.y ? -1 : 1) * Math.max(120, Math.round(sc.h * 0.7));
     var r = await this.a.scroll(tab, sc.id, dy);
     this.setStatus('Je fais défiler pour trouver « ' + it.t.slice(0, 28) + ' »');
-    return r && r.after !== r.before ? 'scrolled' : 'stuck';
+    if (r && r.after !== r.before) return 'scrolled';
+    // la zone qui contient le bouton ne bouge plus (panneau fixe, page qui defile a cote) : on essaie les AUTRES zones defilables, la page entiere d'abord
+    var others = s.scrollers.filter(function (z) { return z.id !== sc.id && z.max > 2; }).sort(function (a, b) { return (a.id === 0 ? -1 : 0) - (b.id === 0 ? -1 : 0) || (b.w * b.h) - (a.w * a.h); }).slice(0, 3);
+    for (var i = 0; i < others.length; i++) {
+      var r2 = await this.a.scroll(tab, others[i].id, (it.y < others[i].y ? -1 : 1) * Math.max(120, Math.round(others[i].h * 0.7)));
+      if (r2 && r2.after !== r2.before) return 'scrolled';
+    }
+    return 'stuck';
   };
 
   // ------------------------------------------------------------ PR.SOCIAL

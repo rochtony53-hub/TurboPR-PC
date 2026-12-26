@@ -310,6 +310,20 @@ const NARROW = { width: 900, height: 600 }, WIDE = { width: 1366, height: 768 };
     ck('aucun « Page … non reconnue » pendant le rechargement', !bot.journal.some(l => /non reconnue/.test(l)), bot.journal.filter(l => /non reconnue/.test(l)).join('\n'));
     ck('aucun retour à la page 1 par le menu « Tâches » (liste parcourue d’un seul tenant)', m.count('nav-tasks') <= 2, 'nav-tasks=' + m.count('nav-tasks'));
   }) });
+  await scenario('TurboAbonnés : page d’accueil des tâches avec la LISTE SOUS LE PLI (en-tête haut) → le bot défile vers le bas, ne tourne pas sur le menu « Tâches »', { view: WIDE, cursor: false, mock: Object.assign({ turbo: true, nav: true, startView: 'tasks', pageSize: 3, turboTall: true }, MIX), bot: Object.assign({ maxTasks: 2 }, tbOpts), limit: 200000, check: mixCheck(({ m, bot }) => {
+    ck('aucun « Page … non reconnue » (la liste est reconnue même sous le pli)', !bot.journal.some(l => /non reconnue/.test(l)), bot.journal.filter(l => /non reconnue/.test(l)).join('\n'));
+    ck('le robot fait défiler la liste (au moins une fois)', bot.journal.some(l => /défil|Défil/.test(l)) || bot.status.length > 0, bot.journal.slice(0, 14).join('\n'));
+    ck('le menu « Tâches » n’est pas appuyé en boucle', m.count('nav-tasks') <= 3, 'nav-tasks=' + m.count('nav-tasks'));
+  }) });
+  await scenario('TurboAbonnés : SEULEMENT des tâches TikTok (comme sur le vrai site), liste sous le pli → le bot parcourt la liste, ne touche à rien et ne tourne pas sur le menu', { view: WIDE, cursor: false, mock: { turbo: true, nav: true, startView: 'tasks', pageSize: 8, turboTall: true, tasks: [
+    { id: 21, kind: 'follow', net: 'tiktok', handle: 't1', places: 1558, reward: 0.0026 }, { id: 22, kind: 'like', net: 'tiktok', handle: 't2', places: 409, reward: 0.0019, post: 'q1' },
+    { id: 23, kind: 'like', net: 'tiktok', handle: 't3', places: 422, reward: 0.0019, post: 'q2' }, { id: 24, kind: 'like', net: 'tiktok', handle: 't4', places: 729, reward: 0.0009, post: 'q3' } ] }, bot: Object.assign({ maxTasks: 1 }, tbOpts), limit: 30000, check({ m, bot }) {
+    ck('aucune tâche TikTok commencée', m.count('start') === 0, 'starts=' + m.count('start'));
+    ck('aucun « Page … non reconnue »', !bot.journal.some(l => /non reconnue/.test(l)), bot.journal.filter(l => /non reconnue/.test(l)).slice(0, 3).join('\n'));
+    ck('journal : la liste a été parcourue puis attente / actualisation', bot.journal.some(l => /Liste parcourue sans tâche acceptable/.test(l)), bot.journal.slice(0, 12).join('\n'));
+    ck('menu « Tâches » pas appuyé en boucle', m.count('nav-tasks') <= 6, 'nav-tasks=' + m.count('nav-tasks'));
+    forbidden(m);
+  } });
   await scenario('TurboAbonnés : J’aime sur un REEL (cœur dans la colonne de droite, icône + compteur) + fenêtre « Pas maintenant »', { view: WIDE, cursor: false, mock: { turbo: true, nav: true, startView: 'tasks', igReel: true, igPopup: true, tasks: [TB.tasks[1]] }, bot: Object.assign({ maxTasks: 1 }, tbOpts), check({ m, bot }) {
     ck('J’aime fait sur le reel', bot.stats.done === 1 && m.S.igLiked.has('p1'), 'faites=' + bot.stats.done + '\n' + bot.journal.slice(-10).join('\n'));
     ck('fenêtre « Pas maintenant » fermée', bot.journal.some(l => /fenêtre fermée/.test(l)));

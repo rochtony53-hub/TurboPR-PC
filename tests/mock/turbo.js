@@ -67,7 +67,7 @@ const ME='me_user', PS=${opt.pageSize};
 let page=1,data={items:[],total:0,running:null},sel=null,view={},cur=${JSON.stringify(opt.startView === 'tasks' ? 'tasks' : opt.startView === 'history' ? 'mine' : 'vues')},filt='all',lit=${opt.sideUnlit ? 'false' : 'true'};
 const $=s=>document.querySelector(s);
 const eur=n=>n.toFixed(4).replace('.',',')+' €';
-const NET={instagram:'Instagram',tiktok:'TikTok',youtube:'YouTube',x:'X'};const TRUNC=${opt.turboTrunc?'true':'false'},NOTITLE=${opt.turboNoTitle?'true':'false'},PBLANK=${opt.pagerBlank?'true':'false'};
+const NET={instagram:'Instagram',tiktok:'TikTok',youtube:'YouTube',x:'X'};const TRUNC=${opt.turboTrunc?'true':'false'},NOTITLE=${opt.turboNoTitle?'true':'false'},PBLANK=${opt.pagerBlank?'true':'false'},TALL=${opt.turboTall?'true':'false'};
 const title=t=>(t.kind==='follow'?"S'abonner":t.kind==='like'?'Liker':'Commenter')+' sur '+NET[t.net];
 const rtitle=t=>TRUNC&&t.net==='instagram'?(t.kind==='follow'?"S'abonner":t.kind==='like'?'Liker':'Commenter')+' sur Inst…':title(t);
 const subl=t=>(t.kind==='follow'?'Profil':t.kind==='like'?'Publication Instagram':'Publication')+' · '+t.places+' restantes';
@@ -84,10 +84,12 @@ function render(){
   if(cur==='mine'){$('#mid').innerHTML='<h2>Mes tâches</h2><div class="chips"><span class="chip on">Toutes</span><span class="chip">En vérification</span><span class="chip">Validées</span></div><div class="step"><b>S\\'abonner sur Instagram</b><span>Validée · 0,0022 €</span></div><div class="step"><b>Liker sur Instagram</b><span>En vérification · 0,0009 €</span></div>';$('#detail').innerHTML='';return;}
   const rows=data.items.filter(t=>filt==='all'||t.net===filt).map(t=>'<button class="trow'+(t.id===sel?' sel':'')+'" data-id="'+t.id+'"><span><span class="t">'+rtitle(t)+'</span><small>'+subl(t)+'</small></span><span class="p">'+eur(t.reward)+'</span></button>').join('');
   const from=(page-1)*PS+1,to=Math.min(page*PS,data.total);
-  $('#mid').innerHTML='<div class="cards"><div><small>SOLDE</small><br><b>0,0420 €</b></div><div><small>AUJOURD\\'HUI</small><br><b>0,0029 €</b></div><div><small>TÂCHES</small><br><b>'+data.total+'</b></div></div>'+
+  const HD=TALL?'<div class="step" style="background:#222;margin:-16px -16px 16px"><b>INVITÉ · Tu es invité à postuler aux tâches premium</b></div><div class="step"><b>NOUVELLE</b><span>Explication du délai de paiement</span></div><h1 style="margin:10px 0">Tâches</h1><div class="cards"><div><b>0 / 350</b><br>aujourd\\'hui</div><div><b>0,0000 €</b><br>en vérification</div><div><b>'+data.total+'</b><br>ouvertes</div></div><div class="step"><b>50 abonnés : prêt</b><span>Touche pour en profiter</span></div><div style="height:140px"></div>':'';
+  const LST=TALL?'<div style="margin:14px 0"><b>Tous les réseaux</b> · '+data.total+' tâches</div>':'';
+  $('#mid').innerHTML=HD+'<div class="cards"><div><small>SOLDE</small><br><b>0,0420 €</b></div><div><small>AUJOURD\\'HUI</small><br><b>0,0029 €</b></div><div><small>TÂCHES</small><br><b>'+data.total+'</b></div></div>'+
    '<div class="chips"><span class="chip '+(filt==='all'?'on':'')+'" data-f="all">Tout '+data.total+'</span><span class="chip '+(filt==='instagram'?'on':'')+'" data-f="instagram">Instagram '+data.total+'</span><span class="chip" data-f="tiktok">TikTok · lien</span><span class="chip">YouTube · lien</span><span class="chip">Facebook · lien</span></div>'+
    '<div class="filters"><span>Type Tous les types</span><span>Trier Meilleure récompense</span></div>'+
-   (data.items.length?rows:'<div style="padding:20px;color:#8e95b0">Aucune tâche pour le moment. Reviens bientôt.</div>')+
+   LST+(data.items.length?rows:'<div style="padding:20px;color:#8e95b0">Aucune tâche pour le moment. Reviens bientôt.</div>')+
    '<div class="pager"><button aria-label="Page précédente" id="pv">‹</button><span>'+(data.total?from+'–'+to+' sur '+data.total:'0')+'</span><button aria-label="Page suivante" id="nx">›</button></div><a class="lnk" id="mt2">Mes tâches et vérifications</a>';
   document.querySelectorAll('.trow').forEach(r=>r.onclick=()=>{sel=+r.dataset.id;view={};render();});
   document.querySelectorAll('.chip[data-f]').forEach(c=>c.onclick=()=>{filt=c.dataset.f;render();});

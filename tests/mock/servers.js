@@ -5,7 +5,7 @@ const http = require('http');
 const { turboPage } = require('./turbo.js');
 
 function startMocks(opt) {
-  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0, knowSheet: false, restricted: [], turboTrunc: false, turboNoTitle: false, pagerBlank: false }, opt || {});
+  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0, knowSheet: false, restricted: [], turboTrunc: false, turboNoTitle: false, pagerBlank: false, turboTall: false }, opt || {});
   const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf, limitSeen: 0 };
   const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
   const defaults = [

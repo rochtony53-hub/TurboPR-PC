@@ -1,8 +1,12 @@
-# TurboPR PC (version Windows) — 0.4.3
+# TurboPR PC (version Windows) — 0.4.4
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.4.4 — nouveautés** :
+> - **TurboAbonnés** : quand la page « Tâches » s'ouvre avec la liste **sous le pli** (grand en-tête : « aujourd'hui », « ouvertes », « Tous les réseaux · N tâches », puces TikTok / Instagram…), le robot **reconnaît la page** et **fait défiler** vers le bas (puis flèche « page suivante », puis attente et actualisation) au lieu d'appuyer le menu « Tâches » en boucle.
+> - « Commencer » / « Vérifier » / lien : si la zone qui contient le bouton ne bouge plus, le robot essaie les **autres zones défilables** (la page entière d'abord).
+>
 > **0.4.3 — nouveautés** :
 > - **TurboAbonnés** : titres tronqués (« S'abonner sur Inst… ») reconnus ; fenêtre de détail sans titre → le robot reprend le réseau/type de la **ligne cliquée** ; après « page suivante » il **attend** que la liste se redessine (plus de retour à la page 1 en boucle) ; fermeture de fenêtre plus robuste (Échap, bouton ×, clic sur le fond, retour) ; clés de lignes stables ; quand des tâches d'autres réseaux (X, YouTube, TikTok…) se mélangent à Instagram, le filtre « Instagram » est appuyé d'abord.
 > - **Instagram** : feuille **« Connaissez-vous X ? »** → le robot appuie **« Suivre quand même »** (jamais « Annuler ») ; **« Profil restreint / au moins 20 ans »** → tâche laissée tout de suite.
