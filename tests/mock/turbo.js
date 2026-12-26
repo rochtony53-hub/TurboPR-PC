@@ -67,21 +67,22 @@ const ME='me_user', PS=${opt.pageSize};
 let page=1,data={items:[],total:0,running:null},sel=null,view={},cur=${JSON.stringify(opt.startView === 'tasks' ? 'tasks' : opt.startView === 'history' ? 'mine' : 'vues')},filt='all',lit=${opt.sideUnlit ? 'false' : 'true'};
 const $=s=>document.querySelector(s);
 const eur=n=>n.toFixed(4).replace('.',',')+' €';
-const NET={instagram:'Instagram',tiktok:'TikTok'};
+const NET={instagram:'Instagram',tiktok:'TikTok',youtube:'YouTube',x:'X'};const TRUNC=${opt.turboTrunc?'true':'false'},NOTITLE=${opt.turboNoTitle?'true':'false'},PBLANK=${opt.pagerBlank?'true':'false'};
 const title=t=>(t.kind==='follow'?"S'abonner":t.kind==='like'?'Liker':'Commenter')+' sur '+NET[t.net];
+const rtitle=t=>TRUNC&&t.net==='instagram'?(t.kind==='follow'?"S'abonner":t.kind==='like'?'Liker':'Commenter')+' sur Inst…':title(t);
 const subl=t=>(t.kind==='follow'?'Profil':t.kind==='like'?'Publication Instagram':'Publication')+' · '+t.places+' restantes';
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});return r.json();}
 function paintSide(){
   const m={vues:'n-vues',tasks:'n-tasks',mine:'n-mine'};
   ['n-vues','n-tasks','n-mine','n-prem','n-rew','n-top'].forEach(i=>{const e=document.getElementById(i);e.classList.toggle('s',${opt.sideNever ? 'false' : 'm[cur]===i&&(i!=="n-tasks"||lit)'});});
 }
-function go(v){cur=v;if(v==='tasks')lit=true;api('/api/nav',{to:v==='mine'?'history':v,lit:lit&&v==='tasks'});if(v==='tasks'){view={};load();}else render();}
+function go(v){cur=v;if(PBLANK&&v==='tasks')page=1;if(v==='tasks')lit=true;api('/api/nav',{to:v==='mine'?'history':v,lit:lit&&v==='tasks'});if(v==='tasks'){view={};load();}else render();}
 async function load(){const r=await fetch('/api/tasks?page='+page);data=await r.json();const all=data.items.concat(data.current?[data.current]:[]);if(sel&&!all.find(x=>x.id===sel))sel=null;render();}
 function render(){
   paintSide();
   if(cur==='vues'){$('#mid').innerHTML='<h2>Vues rémunérées</h2><div class="step"><b>Regardez des vidéos</b><span>Bientôt de nouvelles vidéos.</span></div>';$('#detail').innerHTML='';return;}
   if(cur==='mine'){$('#mid').innerHTML='<h2>Mes tâches</h2><div class="chips"><span class="chip on">Toutes</span><span class="chip">En vérification</span><span class="chip">Validées</span></div><div class="step"><b>S\\'abonner sur Instagram</b><span>Validée · 0,0022 €</span></div><div class="step"><b>Liker sur Instagram</b><span>En vérification · 0,0009 €</span></div>';$('#detail').innerHTML='';return;}
-  const rows=data.items.filter(t=>filt==='all'||t.net===filt).map(t=>'<button class="trow'+(t.id===sel?' sel':'')+'" data-id="'+t.id+'"><span><span class="t">'+title(t)+'</span><small>'+subl(t)+'</small></span><span class="p">'+eur(t.reward)+'</span></button>').join('');
+  const rows=data.items.filter(t=>filt==='all'||t.net===filt).map(t=>'<button class="trow'+(t.id===sel?' sel':'')+'" data-id="'+t.id+'"><span><span class="t">'+rtitle(t)+'</span><small>'+subl(t)+'</small></span><span class="p">'+eur(t.reward)+'</span></button>').join('');
   const from=(page-1)*PS+1,to=Math.min(page*PS,data.total);
   $('#mid').innerHTML='<div class="cards"><div><small>SOLDE</small><br><b>0,0420 €</b></div><div><small>AUJOURD\\'HUI</small><br><b>0,0029 €</b></div><div><small>TÂCHES</small><br><b>'+data.total+'</b></div></div>'+
    '<div class="chips"><span class="chip '+(filt==='all'?'on':'')+'" data-f="all">Tout '+data.total+'</span><span class="chip '+(filt==='instagram'?'on':'')+'" data-f="instagram">Instagram '+data.total+'</span><span class="chip" data-f="tiktok">TikTok · lien</span><span class="chip">YouTube · lien</span><span class="chip">Facebook · lien</span></div>'+
@@ -90,7 +91,7 @@ function render(){
    '<div class="pager"><button aria-label="Page précédente" id="pv">‹</button><span>'+(data.total?from+'–'+to+' sur '+data.total:'0')+'</span><button aria-label="Page suivante" id="nx">›</button></div><a class="lnk" id="mt2">Mes tâches et vérifications</a>';
   document.querySelectorAll('.trow').forEach(r=>r.onclick=()=>{sel=+r.dataset.id;view={};render();});
   document.querySelectorAll('.chip[data-f]').forEach(c=>c.onclick=()=>{filt=c.dataset.f;render();});
-  $('#pv').onclick=()=>{if(page>1){page--;load();}};$('#nx').onclick=()=>{if(page*PS<data.total){page++;load();}};
+  $('#pv').onclick=()=>{if(page>1){page--;load();}};$('#nx').onclick=()=>{if(page*PS<data.total){page++;if(PBLANK){$('#mid').innerHTML='<div style="padding:30px">Chargement…</div>';$('#detail').innerHTML='';setTimeout(load,600);}else load();}};
   $('#mt2').onclick=()=>go('mine');
   renderDetail();
 }
@@ -99,7 +100,7 @@ function renderDetail(){
   if(!t){d.innerHTML='<div class="step"><b>Choisis une tâche dans la liste…</b><span>Les détails apparaissent ici.</span></div>';return;}
   const noun=t.kind==='follow'?'abonnement':'like';
   const st=view.state||t.status;
-  let h='<h2>'+title(t)+'</h2>';
+  let h='<h2>'+(NOTITLE?'Détails':title(t))+'</h2>';
   h+='<div class="stats"><div><small>RÉCOMPENSE</small>'+eur(t.reward)+'</div><div><small>COMPTE</small><b>@'+ME+'</b></div><div><small>PLACES RESTANTES</small>'+t.places+'</div></div>';
   if(st==='open'){
     h+='<div class="step"><b>'+(t.kind==='follow'?'Ouvre le profil et abonne-toi':'Ouvre la publication et like-la')+'</b><span>Le lien apparaît dès que tu commences.</span></div>';

@@ -169,6 +169,56 @@ class EmbeddedManager extends EventEmitter {
   async tabUrl(k) { const wc = this._wc(k); return wc ? wc.getURL() : ''; }
   async screenshot(k) { throw new Error('Aperçu inutile : le navigateur est dans la fenêtre'); }
 
+  /** Adresse tapee par l'utilisateur -> URL http(s) valide, sinon exception (jamais javascript:, file:, data:...). */
+  static normalizeUrl(raw) {
+    let t = String(raw == null ? '' : raw).trim();
+    if (!t) throw new Error('Adresse vide');
+    if (/\s/.test(t)) throw new Error('Adresse invalide (espaces)');
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(t) || /^(localhost|[\w.-]+):\d+(\/|$)/i.test(t)) t = 'https://' + t.replace(/^\/\//, '');
+    let u; try { u = new URL(t); } catch (e) { throw new Error('Adresse invalide'); }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Seules les adresses http(s) sont permises');
+    if (!u.hostname || (u.hostname.indexOf('.') < 0 && u.hostname !== 'localhost')) throw new Error('Adresse invalide');
+    return u.href;
+  }
+  /** Va a une adresse tapee dans la barre. */
+  goto(k, raw) {
+    const tab = k === 'ig' ? 'ig' : 'pr', wc = this._wc(tab); if (!wc) throw new Error('Le navigateur n’est pas ouvert');
+    const url = EmbeddedManager.normalizeUrl(raw);
+    this._load(tab, url);
+    return url;
+  }
+  _ses(k) { const E = this.o.electron || {}; return E.session && E.session.fromPartition ? E.session.fromPartition(this.o.parts[k]) : null; }
+  /** Menu « données » : 'cache' (garde les connexions) | 'site' (cookies + stockage du site de l'onglet : deconnexion de CE site) | 'all' (tout, les deux onglets). */
+  async clearData(scope, k) {
+    const tab = k === 'ig' ? 'ig' : 'pr';
+    if (scope !== 'cache' && scope !== 'site' && scope !== 'all') throw new Error('choix inconnu');
+    if (scope === 'cache') {
+      for (const t of ['pr', 'ig']) { const s = this._ses(t); if (s && s.clearCache) await s.clearCache(); }
+      this.log('Cache vidé (les connexions sont conservées)');
+      return { scope, cleared: true };
+    }
+    if (scope === 'site') {
+      const wc = this._wc(tab), s = this._ses(tab); if (!wc || !s) throw new Error('Le navigateur n’est pas ouvert');
+      let origin = '', host = ''; try { const u = new URL(wc.getURL()); origin = u.origin; host = u.hostname; } catch (e) { /* page vide */ }
+      if (!host || !/^https?:/.test(origin)) throw new Error('Aucune page à effacer');
+      if (s.clearStorageData) await s.clearStorageData({ origin });
+      try {
+        if (s.cookies && s.cookies.get) {
+          const cs = await s.cookies.get({});
+          for (const c of cs) { const d = String(c.domain || '').replace(/^\./, ''); if (d && (host === d || host.endsWith('.' + d))) await s.cookies.remove((c.secure ? 'https' : 'http') + '://' + d + (c.path || '/'), c.name); }
+        }
+      } catch (e) { /* ignore */ }
+      if (s.clearCache) await s.clearCache();
+      try { wc.reload(); } catch (e) { /* ignore */ }
+      this.log('Données de ' + host + ' effacées');
+      return { scope, cleared: true, host };
+    }
+    for (const t of ['pr', 'ig']) { const s = this._ses(t); if (s) { if (s.clearStorageData) await s.clearStorageData(); if (s.clearCache) await s.clearCache(); } }
+    this._load('pr', this.o.prUrl); this._load('ig', this.o.igUrl);
+    this.log('Cache, cookies et stockage de ce navigateur effacés');
+    return { scope, cleared: true };
+  }
+
   /** Boutons du navigateur : precedent / suivant / recharger. */
   nav(k, action) {
     const wc = this._wc(k === 'ig' ? 'ig' : 'pr'); if (!wc) throw new Error('Le navigateur n’est pas ouvert');
@@ -183,12 +233,18 @@ class EmbeddedManager extends EventEmitter {
 
   status() {
     const tab = k => { const wc = this._wc(k); return wc ? { url: wc.getURL(), title: wc.getTitle() } : null; };
-    return { connected: this.isConnected(), browser: 'Chromium intégré' + (this.o.version ? ' ' + this.o.version : ''), port: 0, pr: tab('pr'), ig: tab('ig'), error: this.lastError, embedded: true, active: this.active, zoom: this.zoomNow.pr || 1 };
+    return { connected: this.isConnected(), browser: 'Chromium intégré' + (this.o.priv ? ' (privé)' : '') + (this.o.version ? ' ' + this.o.version : ''), port: 0, pr: tab('pr'), ig: tab('ig'), error: this.lastError, embedded: true, active: this.active, zoom: this.zoomNow.pr || 1 };
   }
   /** Le robot se detache (les vues restent ouvertes : c'est le navigateur de l'utilisateur). */
   disconnect() { for (const k of ['pr', 'ig']) { const wc = this._wc(k); this.dbg[k] = false; try { if (wc && wc.debugger.isAttached()) wc.debugger.detach(); } catch (e) { /* ignore */ } } this.newWins = []; }
   /** Ferme les vues (changement de navigateur, fermeture de l'appli). */
   async quitBrowser() { this.destroy(); }
+  /** Fenetre PRIVEE : a la fermeture on efface tout ce que la session (en memoire) a retenu, pour que la prochaine ouverture reparte de zero. */
+  _wipe() {
+    for (const k of ['pr', 'ig']) {
+      try { const s = this._ses(k); if (s) { const a = s.clearStorageData ? s.clearStorageData() : null; if (a && a.catch) a.catch(() => {}); const b = s.clearCache ? s.clearCache() : null; if (b && b.catch) b.catch(() => {}); } } catch (e) { /* ignore */ }
+    }
+  }
   destroy() {
     const win = this._win();
     for (const k of ['pr', 'ig']) {
@@ -198,6 +254,7 @@ class EmbeddedManager extends EventEmitter {
       try { if (v.webContents && !v.webContents.isDestroyed()) { if (v.webContents.debugger.isAttached()) v.webContents.debugger.detach(); v.webContents.close(); } } catch (e) { /* ignore */ }
     }
     this.created = false; this.newWins = [];
+    if (this.o.priv) this._wipe();
   }
 }
 

@@ -28,8 +28,9 @@ const WA_NUMBER = '261322064574';
 const TG_USER = 'afreebotelegram';
 const PRODUCT = 'TurboPR';
 const IDS = ['1', '2', '3', '4'];                                   // jusqu'a 4 navigateurs, chacun avec SON PR.SOCIAL, SON Instagram, SON robot, SES reglages (un seul jeton)
-const partsOf = id => id === '1' ? { pr: 'persist:prsocial', ig: 'persist:instagram' } : { pr: 'persist:prsocial-' + id, ig: 'persist:instagram-' + id };   // le 1er garde ses connexions d'avant
-const profileOf = id => path.join(userDir(), id === '1' ? 'chrome-profile' : 'chrome-profile-' + id);
+const partsOf = (id, priv) => priv ? { pr: 'prsocial-priv-' + id, ig: 'instagram-priv-' + id }          // fenetre PRIVEE : partition sans « persist: » = en memoire seulement, effacee a la fermeture
+  : id === '1' ? { pr: 'persist:prsocial', ig: 'persist:instagram' } : { pr: 'persist:prsocial-' + id, ig: 'persist:instagram-' + id };   // le 1er garde ses connexions d'avant
+const profileOf = (id, priv) => path.join(userDir(), priv ? 'chrome-profile-priv-' + id : id === '1' ? 'chrome-profile' : 'chrome-profile-' + id);
 
 let win = null;
 const mgrs = {}, mgrKeys = {}, pendingLayouts = {};
@@ -71,12 +72,12 @@ function cfgOf(c) {
   const browser = c.browser === 'custom' || BROWSERS.indexOf(c.browser) >= 0 ? c.browser : 'auto';
   if (browser !== 'custom' && c.browser !== undefined) custom = '';                                                        // un chemin n'est utilise que pour « Autre navigateur »
   const prefer = BROWSERS.indexOf(browser) >= 0 ? browser : '';
-  return { port, custom, prefer, mode: c.mode === 'chrome' ? 'chrome' : 'embedded', site: c.site === 'turbo' ? 'turbo' : 'pr' };
+  return { port, custom, prefer, mode: c.mode === 'chrome' ? 'chrome' : 'embedded', site: c.site === 'turbo' ? 'turbo' : 'pr', priv: c.priv === true };
 }
 const idOf = v => { const id = String(v === undefined || v === null ? '1' : v); if (IDS.indexOf(id) < 0) throw new Error('navigateur inconnu'); return id; };
 function manager(c) {
   const id = idOf(c && c.id), cfg = cfgOf(c), emb = cfg.mode === 'embedded';
-  const key = cfg.mode + '|' + (emb ? '' : cfg.port + '|' + cfg.custom + '|' + cfg.prefer);
+  const key = cfg.mode + '|' + (cfg.priv ? 'priv' : 'normal') + '|' + (emb ? '' : cfg.port + '|' + cfg.custom + '|' + cfg.prefer);
   let mgr = mgrs[id];
   const wrong = mgr && (mgr instanceof EmbeddedManager) !== emb;                       // le choix « intégré / Chrome » a change
   if (wrong) { try { mgr.disconnect(); if (mgr.destroy) mgr.destroy(); } catch (e) { /* ignore */ } mgr = mgrs[id] = null; }
@@ -85,12 +86,12 @@ function manager(c) {
     mgrKeys[id] = key;
     const log = m => toRenderer('chrome:log', id, m), gate = () => lic.gateMessage();
     if (emb) {
-      mgr = new EmbeddedManager({ electron: { WebContentsView, session }, getWindow: () => win, prUrl: siteUrl(cfg.site), igUrl: IG_URL, parts: partsOf(id),
+      mgr = new EmbeddedManager({ electron: { WebContentsView, session }, getWindow: () => win, prUrl: siteUrl(cfg.site), igUrl: IG_URL, parts: partsOf(id, cfg.priv), priv: cfg.priv,
         log, gate, version: process.versions.chrome || '' });
       mgr.on('state', s => toRenderer('embed:state', id, s));
       const pl = pendingLayouts[id]; if (pl) mgr.layout(pl.rect, pl.show);
     } else {
-      mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, prefer: cfg.prefer, profileDir: profileOf(id), prUrl: siteUrl(cfg.site), prMatch: ['pr.social', 'turboabonnes.com'], igUrl: IG_URL, log, gate });
+      mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, prefer: cfg.prefer, profileDir: profileOf(id, cfg.priv), extraArgs: cfg.priv ? ['--incognito', '--inprivate'] : [], prUrl: siteUrl(cfg.site), prMatch: ['pr.social', 'turboabonnes.com'], igUrl: IG_URL, log, gate });
     }
     mgr.on('disconnected', () => toRenderer('chrome:disconnected', id));
     mgrs[id] = mgr;
@@ -148,6 +149,15 @@ h('embed:nav', async (id, tab, action) => {
   return m.nav(tabOf(tab), String(action || ''));
 });
 
+h('embed:goto', async (id, tab, url) => {
+  const m = need(id); if (!m.goto) throw new Error('Le navigateur intégré n’est pas utilisé');
+  return m.goto(tabOf(tab), String(url == null ? '' : url).slice(0, 2000));
+});
+h('embed:clear', async (id, scope, tab) => {
+  const m = need(id); if (!m.clearData) throw new Error('Le navigateur intégré n’est pas utilisé');
+  return m.clearData(String(scope || ''), tabOf(tab));
+});
+
 // ---- licence
 h('license:info', async () => lic.info());
 h('license:activate', async text => lic.activate(String(text || '')));
@@ -179,7 +189,7 @@ function start() {
   if (app.requestSingleInstanceLock && !app.requestSingleInstanceLock()) { app.quit(); return; }       // une seule fenetre : la 2e relance ramene la 1re devant
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
-    for (const id of IDS) for (const p of [partsOf(id).pr, partsOf(id).ig]) {
+    for (const id of IDS) for (const p of [partsOf(id).pr, partsOf(id).ig, partsOf(id, true).pr, partsOf(id, true).ig]) {
       const ses = session.fromPartition(p);
       ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));      // camera, micro, notifications, localisation : refuses
     }

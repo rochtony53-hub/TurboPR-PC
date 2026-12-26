@@ -94,10 +94,21 @@
 
   // ---- Liste ----
   /** Decoupe « Abonnement sur Instagram [@handle] » : {kind, net, rest} ou null. */
-  var TITLE_RE = /^(abonnement|j'aime|commentaire|partage|vues?|visite|suivez|abonnez|aimez|like|follow|subscription|comment|s'abonner|liker|suivre|commenter|aimer|partager)(?:\s+[a-z\u00e0-\u00ff']+){0,2}?\s+(?:sur|on)\s+(tik tok|[a-z0-9.+_-]+)(.*)$/;
+  var TITLE_RE = /^(abonnement|j'aime|commentaire|partage|vues?|visite|suivez|abonnez|aimez|like|follow|subscription|subscribe|comment|s'abonner|liker|suivre|commenter|aimer|partager|retweeter|retweet|repost|republier|reposter|regarder|visionner|watch)(?:\s+[a-z\u00e0-\u00ff']+){0,2}?\s+(?:sur|on)\s+(tik tok|[a-z0-9+_-]+(?:\.[a-z0-9+_-]+)*)(.*)$/;
+  var KNOWN_NETS = ['instagram', 'tiktok', 'youtube', 'facebook', 'twitter', 'telegram', 'snapchat', 'linkedin', 'pinterest', 'twitch', 'spotify', 'threads', 'whatsapp', 'discord', 'reddit'];
+  /** Reseau d'un titre TRONQUE par la mise en page (« S'abonner sur Inst… ») : on le complete avec le reseau connu qui commence par ces lettres. */
+  function completeNet(n) {
+    if (n.length < 3) return n;
+    var c = KNOWN_NETS.filter(function (k) { return k.indexOf(n) === 0; });
+    return c.length === 1 ? c[0] : n;
+  }
   function splitTitle(t) {
+    t = String(t || '').replace(/\.{3}/g, '\u2026');
     var m = TITLE_RE.exec(t);
-    return m ? { word: m[1], net: m[2].replace(' ', ''), rest: m[3].trim() } : null;
+    if (!m) return null;
+    var net = m[2].replace(' ', '').replace(/\.(com|fr|net|org|tv|me)$/, ''), rest = m[3].trim();
+    if (/^\u2026/.test(rest)) { net = completeNet(net); rest = rest.replace(/^\u2026\s*/, ''); }   // titre coupe : « inst… »
+    return { word: m[1], net: net, rest: rest };
   }
   /** Titre d'une ligne / d'une fenetre (« Abonnement sur Instagram », eventuellement suivi de « @handle ») ; PAS une ligne composite (places, prix). */
   function isTaskTitle(t) {
@@ -152,6 +163,14 @@
   }
   /** Fenetre Instagram a refuser sans risque (notifications, enregistrement des identifiants...). */
   function isIgDismiss(t) { return t === 'pas maintenant' || t === 'not now' || t === 'plus tard'; }
+  /** Feuille « Connaissez-vous X ? » (Instagram) : « Suivre quand même » CONFIRME l'abonnement, « Annuler » l'abandonne (jamais pris). */
+  function isFollowAnyway(t) { return t === 'suivre quand même' || t === 'suivre quand meme' || t === 'follow anyway' || t === 's’abonner quand même' || t === "s'abonner quand même" || t === 'seguir de todos modos' || t === 'seguir mesmo assim'; }
+  function isKnowSheet(t) { return t.startsWith('connaissez-vous ') || t.startsWith('do you know '); }
+  /** Profil non consultable (age minimum, profil restreint...) : tache impossible, on la laisse (jamais « Le lien ne marche pas »). */
+  function isRestricted(t) {
+    return t.includes('profil restreint') || t.includes('restricted profile') ||
+      /vous devez avoir au moins \d+ ans/.test(t) || /you must be at least \d+ years/.test(t) || /(au moins|at least) \d+ ans? pour voir/.test(t);
+  }
   function isSubscribeWord(t) { return t === "s'abonner"; }
   function isFollowedText(t) {
     return t === 'suivi(e)' || t === 'suivi' || t === 'abonné(e)' || t === 'abonné' || t === 'following' || t === 'demande envoyée' || t === 'demandé' ||
@@ -215,6 +234,6 @@
     igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
     isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
     isHistoryMarker, isTasksTab, isGagnerNav, isMesTachesNav, isWorkTop, historyScore, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker,
-    isIgDismiss, isOwnAccountLabel, isShowOther, isRowTail, isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage
+    isIgDismiss, isFollowAnyway, isKnowSheet, isRestricted, isOwnAccountLabel, isShowOther, isRowTail, isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage
   };
 });

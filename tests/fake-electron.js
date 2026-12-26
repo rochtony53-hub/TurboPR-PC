@@ -5,7 +5,7 @@
 const { OFF } = require('../core/embedded.js');
 
 function makeElectron(browser) {
-  const log = { views: [], perms: 0, parts: [], attached: 0 };
+  const log = { views: [], perms: 0, parts: [], attached: 0, ses: {} };
   class FakeWC {
     constructor(pageP) {
       this.zoom = 1; this.zooms = []; this.view = null; this.pageP = pageP; this.page = null; this.ctx = null; this.h = {}; this.destroyed = false; this.att = false; this.sess = null; this.title = ''; this.hist = 0; this.loading = false; this.openHandler = null;
@@ -45,7 +45,9 @@ function makeElectron(browser) {
     setBounds(b) { this.bounds = b; this._viewport(); }
   }
   const win = { children: [], isDestroyed: () => false, contentView: { addChildView(v) { win.children.push(v); }, removeChildView(v) { win.children = win.children.filter(x => x !== v); } } };
-  const session = { fromPartition: p => ({ setPermissionRequestHandler(f) { log.perms++; this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p }) };
+  const session = { fromPartition: p => log.ses[p] || (log.ses[p] = { calls: [], cookieList: [], setPermissionRequestHandler(f) { log.perms++; this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p,
+    async clearCache() { this.calls.push(['cache']); }, async clearStorageData(o) { this.calls.push(['storage', o ? o.origin || '?' : 'all']); },
+    cookies: { get: async () => log.ses[p].cookieList, remove: async (u, n) => { log.ses[p].calls.push(['cookie', u, n]); } } }) };
   return { E: { WebContentsView, session }, win, log };
 }
 

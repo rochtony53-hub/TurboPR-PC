@@ -95,6 +95,18 @@ em { color: var(--tx3); font-style: normal; font-size: 11px; }
 .lvls button.on { --base: var(--g2); --fill: var(--accfill); color: var(--ink); text-shadow: 0 1px 0 rgba(255,255,255,.28); }
 .lcd { --base: var(--lcdbg); --c: 13px; --dd: 4px; --pv: 4px; --ph: 10px; --hiP: 12%; --edgeP: 30%; --gl: .05; min-width: 88px; flex: none; }
 .lcd.wide { flex: 1 1 150px; min-width: 120px; }
+/* plusieurs comptes : un petit afficheur PAR navigateur (aujourd'hui · session · ecart), serres pour ne pas prendre la place */
+.lcdm { display: flex; gap: 6px; flex: 0 1 auto; min-width: 0; align-items: stretch; }
+.lcdm[hidden], .lcds.multi > .lcd:not(.wide) { display: none; }
+.lcds.multi > .lcd.wide { flex: 0 1 100px; min-width: 76px; }
+.lcds:not(.many) .lm .ls, .lcds.many .lm .lf { display: none; }
+.lcd.lm { min-width: 0; flex: 0 0 auto; --pv: 3px; --ph: 6px; cursor: pointer; display: flex; align-items: center; gap: 5px; }
+.lcd.lm.sel { outline: 1px solid var(--accent, #4fd1c5); outline-offset: -1px; }
+.lm .lmh { font-size: 11px; letter-spacing: .4px; color: var(--tx3); font-weight: 800; white-space: nowrap; line-height: 1.1; text-align: center; }
+.lm .lmh small { display: block; font-size: 7px; letter-spacing: .5px; color: var(--accent, #4fd1c5); font-weight: 700; }
+.lm .lmv { font: 10.5px var(--mono); color: var(--lcd-tx); white-space: nowrap; line-height: 1.2; }
+.lm .lmv i { font-style: normal; margin-left: 4px; }
+.lm .lmv u { text-decoration: none; font-size: 8.5px; color: var(--tx3); }
 .taskcard { --base: var(--field); --c: 13px; --dd: 3px; --pv: 7px; --ph: 10px; --hiP: 10%; --edgeP: 28%; --gl: .04; display: flex; align-items: center; gap: 10px; margin-top: 10px; min-height: 40px; }
 .tk { --base: var(--chip); --c: 99px; --dd: 2px; --pv: 2px; --ph: 8px; font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--a1); flex: none; }
 .tk[data-k="1"] { color: var(--ok); } .tk[data-k="2"] { color: var(--warn); } .tk[data-k="3"] { color: var(--info); }
@@ -196,8 +208,20 @@ pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow
 .stage { --pv: 10px; --ph: 10px; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .sh { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; flex-wrap: wrap; }
 #siteSeg { display: inline-flex; gap: 6px; margin-right: 4px; } #siteSeg button { --pv: 5px; --ph: 10px; font-size: 11.5px; }
-.nvbar { display: flex; align-items: center; gap: 6px; flex: 1 1 260px; min-width: 240px; margin-left: 6px; }
+.nvbar { display: flex; align-items: center; gap: 6px; flex: 1 1 430px; min-width: 400px; margin-left: 6px; }
+input.nvurl[type=text] { height: 28px; padding: 3px 10px 2px; font: 11px var(--mono); color: var(--tx); text-overflow: ellipsis; }
+input.nvurl[type=text]:focus { text-overflow: clip; }
 .nvbar:not([hidden]) ~ .sp { display: none; }
+.nvmenu { position: fixed; z-index: 60; width: 300px; max-width: calc(100vw - 16px); background: var(--card); border: 1px solid var(--edgef); border-radius: 12px; padding: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.55); }
+.nvmenu[hidden] { display: none; }
+.nvm-t { font-size: 11px; letter-spacing: .6px; color: var(--tx3); padding: 2px 6px 6px; text-transform: uppercase; }
+.nvmenu button { display: block; width: 100%; text-align: left; background: var(--btn); color: var(--tx); border: 0; border-radius: 9px; padding: 8px 10px; margin: 0 0 6px; cursor: pointer; font: 12px var(--ui); }
+.nvmenu button:hover { background: color-mix(in srgb, var(--btn), #fff 10%); }
+.nvmenu button b { display: block; font-size: 12.5px; }
+.nvmenu button span { display: block; color: var(--tx2); font-size: 11px; margin-top: 2px; line-height: 1.3; }
+.nvmenu button.warn b { color: var(--bad); }
+.nvm-msg { font-size: 11.5px; color: var(--ok); padding: 0 6px; min-height: 0; }
+.nvm-msg.bad { color: var(--bad); }
 .sb { flex: 1; position: relative; min-height: 130px; background: #05060A; outline: 2px solid var(--edgef); outline-offset: 0; }
 .sb > img#pvImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #05060A; }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--tx3); text-align: center; gap: 10px; padding: 16px; }

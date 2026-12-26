@@ -82,6 +82,33 @@ const { makeElectron } = require('./fake-electron.js');
     ck('boutons précédent / recharger / accueil sans erreur', ok);
     e = null; try { mgr.nav('pr', 'format'); } catch (x) { e = x.message; }
     ck('action de navigation inconnue refusée', /inconnue/.test(e || ''));
+    // adresse tapée + menu « données »
+    const NU = require('../core/embedded.js').EmbeddedManager.normalizeUrl;
+    ck('adresse : « exemple.com/a » devient https://exemple.com/a', NU('exemple.com/a') === 'https://exemple.com/a', NU('exemple.com/a'));
+    ck('adresse : http(s) gardé, espaces autour retirés', NU('  http://127.0.0.1:8080/x ') === 'http://127.0.0.1:8080/x' && NU('https://pr.social/tasks') === 'https://pr.social/tasks');
+    ck('adresse : localhost:3000 accepté', NU('localhost:3000/x') === 'https://localhost:3000/x', NU('localhost:3000/x'));
+    const bad = ['', '   ', 'javascript:alert(1)', 'file:///C:/x', 'data:text/html,hi', 'about:blank', 'chrome://settings', 'a b.com', 'monsite', 'ftp://x.com'];
+    ck('adresse : javascript: / file: / data: / about: / chrome: / sans point / espaces refusés', bad.every(b => { try { NU(b); return false; } catch (x) { return true; } }), bad.filter(b => { try { NU(b); return true; } catch (x) { return false; } }).join('|'));
+    const goUrl = mgr.goto('pr', m.igUrl);
+    for (let i = 0; i < 40 && mgr._wc('pr').getURL().indexOf(new URL(m.igUrl).origin) !== 0; i++) await wait(150);
+    ck('goto : la vue du site charge l’adresse tapée', goUrl === m.igUrl && mgr._wc('pr').getURL().indexOf(new URL(m.igUrl).origin) === 0, goUrl + ' / ' + mgr._wc('pr').getURL());
+    e = null; try { mgr.goto('pr', 'javascript:alert(1)'); } catch (x) { e = x.message; }
+    ck('goto : adresse dangereuse refusée, page inchangée', /http/.test(e || '') && mgr._wc('pr').getURL().indexOf(new URL(m.igUrl).origin) === 0, e);
+    const sesPr = log.ses['persist:prsocial'] || Object.values(log.ses)[0], sesIg = Object.values(log.ses).filter(x => x !== sesPr)[0];
+    const prHost = new URL(m.prUrl).hostname;
+    sesPr.cookieList = [{ domain: prHost, path: '/', name: 'sid', secure: false }, { domain: 'autre-site.org', path: '/', name: 'zz', secure: true }];
+    let r = await mgr.clearData('cache', 'pr');
+    ck('menu « Vider le cache » : cache des deux onglets vidé, rien d’autre', r.cleared && sesPr.calls.some(c => c[0] === 'cache') && sesIg.calls.some(c => c[0] === 'cache') && !sesPr.calls.some(c => c[0] === 'storage' || c[0] === 'cookie'), JSON.stringify(sesPr.calls));
+    sesPr.calls.length = 0; sesIg.calls.length = 0;
+    r = await mgr.clearData('site', 'pr');
+    ck('menu « Effacer les données de cette page » : stockage de CE site + ses cookies seulement', r.host === prHost && sesPr.calls.some(c => c[0] === 'storage' && c[1] === new URL(m.igUrl).origin) && sesPr.calls.filter(c => c[0] === 'cookie').length === 1 && sesPr.calls.find(c => c[0] === 'cookie')[2] === 'sid' && sesIg.calls.length === 0, JSON.stringify([sesPr.calls, sesIg.calls]));
+    sesPr.calls.length = 0; sesIg.calls.length = 0;
+    r = await mgr.clearData('all', 'pr');
+    ck('menu « Tout effacer » : les deux sessions vidées puis les deux pages rechargées à l’accueil', sesPr.calls.some(c => c[0] === 'storage' && c[1] === 'all') && sesIg.calls.some(c => c[0] === 'storage' && c[1] === 'all'), JSON.stringify([sesPr.calls, sesIg.calls]));
+    await wait(1200);
+    ck('après « Tout effacer » : retour à l’accueil du site', mgr._wc('pr').getURL().replace(/\/$/, '') === m.prUrl.replace(/\/$/, ''), mgr._wc('pr').getURL());
+    e = null; try { await mgr.clearData('rien', 'pr'); } catch (x) { e = x.message; }
+    ck('menu : choix inconnu refusé', /inconnu/.test(e || ''));
     // détachement : les vues restent
     mgr.disconnect();
     ck('déconnexion du robot : les vues restent ouvertes', mgr.isConnected() && win.children.length === 2);

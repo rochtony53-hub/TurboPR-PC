@@ -1,8 +1,15 @@
-# TurboPR PC (version Windows) — 0.4.2
+# TurboPR PC (version Windows) — 0.4.3
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.4.3 — nouveautés** :
+> - **TurboAbonnés** : titres tronqués (« S'abonner sur Inst… ») reconnus ; fenêtre de détail sans titre → le robot reprend le réseau/type de la **ligne cliquée** ; après « page suivante » il **attend** que la liste se redessine (plus de retour à la page 1 en boucle) ; fermeture de fenêtre plus robuste (Échap, bouton ×, clic sur le fond, retour) ; clés de lignes stables ; quand des tâches d'autres réseaux (X, YouTube, TikTok…) se mélangent à Instagram, le filtre « Instagram » est appuyé d'abord.
+> - **Instagram** : feuille **« Connaissez-vous X ? »** → le robot appuie **« Suivre quand même »** (jamais « Annuler ») ; **« Profil restreint / au moins 20 ans »** → tâche laissée tout de suite.
+> - **Navigateur intégré** : **adresse modifiable** (taper un lien http/https puis Entrée) et menu **🗑 Données** (vider le cache — garde les connexions —, effacer les données de la page, tout effacer ; confirmation avant toute déconnexion).
+> - **Fenêtre normale / privée** par navigateur (Réglages › Navigateur) : intégré = session en mémoire effacée à la fermeture ; Chrome/Edge/Brave = mode incognito avec un profil à part. (Cela ne change ni l'adresse IP ni l'ordinateur.)
+> - **Plusieurs comptes** : un petit afficheur **par navigateur** (aujourd'hui · session · écart) en haut, au lieu d'un seul.
+>
 > **v0.4.2 — non testé sur un vrai Windows, dans un vrai Electron, ni sur le vrai PR.SOCIAL / Instagram** (rien de tout cela n'est joignable depuis l'environnement où il a été écrit).
 > Ce qui a été testé : le « cerveau » (`core/`), le jeton (jetons créés par le vrai code Java de TurboBot, clé de TEST), le pilotage d'un **vrai Chromium** contre de **faux** sites dessinés d'après vos captures,
 > l'interface (vraie page, faux pont `window.prbot`), `main.js` / `preload.js` (faux module `electron` + vrai Chromium) et l'embarquement des vues (fausses `WebContentsView` portées par un vrai Chromium). Voir « Tests ».

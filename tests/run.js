@@ -106,6 +106,18 @@ const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
       forbidden(m);
     } });
   }
+  // ---- v0.4.3 : feuille Instagram « Connaissez-vous X ? » et profil restreint (âge minimum)
+  await scenario(browser, 'Instagram « Connaissez-vous X ? » : le bot appuie « Suivre quand même », jamais « Annuler »', { view: WIDE, mock: { knowSheet: true }, bot: { maxTasks: 2 }, check(m, bot) {
+    ck('2 tâches faites malgré la feuille de confirmation', bot.stats.done === 2 && m.S.igFollowed.size >= 1, 'faites=' + bot.stats.done + ' ' + [...m.S.igFollowed]);
+    ck('jamais « Annuler » (qui abandonne l’abonnement)', m.count('CANCEL-CLICKED') === 0, 'annuler=' + m.count('CANCEL-CLICKED'));
+    ck('journal : « Suivre quand même » appuyé', bot.journal.some(l => /Suivre quand même/.test(l)));
+    forbidden(m);
+  } });
+  await scenario(browser, 'Instagram « Profil restreint (20 ans) » : tâche laissée, le bot continue avec les suivantes', { view: WIDE, mock: { restricted: ['f1'] }, bot: { maxTasks: 2 }, check(m, bot) {
+    ck('le profil restreint n’est pas abonné, la suite est faite (2 tâches)', !m.S.igFollowed.has('f1') && bot.stats.done === 2, 'faites=' + bot.stats.done + ' ' + [...m.S.igFollowed]);
+    ck('journal : profil restreint reconnu', bot.journal.some(l => /Profil restreint/.test(l)));
+    forbidden(m);
+  } });
   // ---- v0.4.2 : Instagram limite l'action → PAUSE puis reprise automatique (au lieu d'arrêter le bot)
   await scenario(browser, 'Instagram limite l’action une fois : pause 5 min puis le bot reprend et finit', { view: WIDE, clock: 40, mock: { igLimit: 1 }, bot: { maxTasks: 1 }, limit: 150000, check(m, bot) {
     ck('Instagram a bien limité l’action une fois', m.count('ig-limit') === 1);

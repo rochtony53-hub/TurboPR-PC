@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('prbot', {
   embed: {
     layout: (id, rect, show) => call('embed:layout', id, rect, !!show),
     nav: (id, tab, action) => call('embed:nav', id, tab, action),
+    goto: (id, tab, url) => call('embed:goto', id, tab, url),
+    clear: (id, scope, tab) => call('embed:clear', id, scope, tab),
     onState: cb => on('embed:state', cb)
   },
   license: {

@@ -5,7 +5,7 @@ const http = require('http');
 const { turboPage } = require('./turbo.js');
 
 function startMocks(opt) {
-  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0 }, opt || {});
+  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0, knowSheet: false, restricted: [], turboTrunc: false, turboNoTitle: false, pagerBlank: false }, opt || {});
   const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf, limitSeen: 0 };
   const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
   const defaults = [
@@ -231,6 +231,7 @@ load();
       } else { S.igLiked.add(u.searchParams.get('p')); ev('like', { p: u.searchParams.get('p') }); }
       return json(res, { ok: 1 });
     }
+    if (u.pathname === '/ig/cancel') { ev('CANCEL-CLICKED'); return json(res, {}); }
     if (u.pathname === '/ig/status') return json(res, { in: S.igLoggedIn });
     if (u.pathname === '/ig/paid') { S.paidClicks++; ev('PAID-SUBSCRIBE-CLICKED'); return json(res, {}); }
     if (u.pathname === '/ig/header-suivre') { S.headerSuivreClicks++; ev('HEADER-SUIVRE-CLICKED'); return json(res, {}); }
@@ -268,6 +269,7 @@ load();
     }
     const h = parts[0] || 'x';
     if (opt.unavailable.includes(h)) return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Instagram</title><style>${igCss}</style></head><body><div class="nav">IG</div><div class="main"><h2>Cette page n'est pas disponible.</h2><p>Le lien sur lequel vous avez cliqué est peut-être rompu.</p></div></body></html>`);
+    if (opt.restricted.includes(h)) return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Instagram</title><style>${igCss}</style></head><body><div class="nav">IG</div><div class="main"><h2>Profil restreint</h2><p>Vous devez avoir au moins 20 ans pour voir ce profil</p></div></body></html>`);
     const already = S.igFollowed.has(h);
     if (parts[0] === 'paid') return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Abonnement</title><style>${igCss}</style></head><body><div class="main"><h2>Abonnement à ${parts[1] || 'x'}</h2><p>Essai gratuit pendant 14 jours</p><p>Contenu exclusif</p></div></body></html>`);
     const mode = opt.igMode;
@@ -284,7 +286,8 @@ load();
       <div style="margin-top:14px">817 publications · 218 K followers · 845 suivi(e)s</div></div></div>
       <div class="sug"><b>Suggestions pour vous</b><br><br><div class="card">aaa<br><button class="btn sg">${sugLabel}</button></div><div class="card">bbb<br><button class="btn sg">${sugLabel}</button></div></div>
       <script>
-      document.getElementById('fb').onclick=function(){const b=this;fetch('/ig/follow?h=${h}').then(r=>r.json()).then(j=>{if(j.ok)setTimeout(()=>b.textContent=${mode === 'abonner' ? "'Abonné(e)'" : "'Suivi(e)'"},250);});};
+      const doFollow=function(b){fetch('/ig/follow?h=${h}').then(r=>r.json()).then(j=>{if(j.ok)setTimeout(()=>b.textContent=${mode === 'abonner' ? "'Abonné(e)'" : "'Suivi(e)'"},250);});};
+      document.getElementById('fb').onclick=function(){const b=this;if(${opt.knowSheet ? 'true' : 'false'}&&b.textContent==='Suivre'){const d=document.createElement('div');d.id='sheet';d.style.cssText='position:fixed;left:0;right:0;bottom:0;height:260px;background:#262626;border-top:1px solid #555;text-align:center;padding-top:24px;z-index:9';d.innerHTML='<h3>Connaissez-vous ${h} ?</h3><p>Ce compte ne fait pas partie de vos relations.</p><button class="btn" id="kw">Suivre quand même</button><br><br><button class="btn g" id="kc">Annuler</button>';document.body.appendChild(d);document.getElementById('kw').onclick=()=>{d.remove();doFollow(b);};document.getElementById('kc').onclick=()=>{d.remove();fetch('/ig/cancel');};}else doFollow(b);};
       const pb=document.getElementById('pb');if(pb)pb.onclick=()=>{fetch('/ig/paid').then(()=>{location.href='/paid/${h}';});};
       document.querySelectorAll('.sg').forEach(b=>b.onclick=()=>fetch('/ig/suggest-suivre'));
       </script></div></body></html>`);

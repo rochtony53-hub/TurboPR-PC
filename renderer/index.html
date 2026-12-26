@@ -23,6 +23,7 @@
 
     <div class="lcds">
       <div class="lcd wide"><label>ÉTAT</label><div id="lcdStatus" class="lv" title="">Prêt</div></div>
+      <div id="lcdMulti" class="lcdm" hidden aria-label="Compteurs de chaque navigateur"></div>
       <div class="lcd"><label>AUJOURD'HUI</label><div id="lcdDay" class="lv">0</div></div>
       <div class="lcd"><label>SESSION</label><div id="lcdSession" class="lv">0</div></div>
       <div class="lcd"><label>ÉCART</label><div id="lcdGap" class="lv">—</div></div>
@@ -118,7 +119,9 @@
                 <button id="nvBack" class="tab ic" title="Page précédente" aria-label="Page précédente"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
                 <button id="nvFwd" class="tab ic" title="Page suivante" aria-label="Page suivante"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
                 <button id="nvReload" class="tab ic" title="Recharger la page" aria-label="Recharger"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.4-5.7M20 4v5h-5"/></svg></button>
-                <span id="nvUrl" class="nvurl" title="">—</span>
+                <input id="nvUrl" class="nvurl" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" value="" placeholder="Adresse : tapez un lien puis Entrée" title="Adresse de la page : tapez un lien puis Entrée" aria-label="Adresse de la page">
+                <button id="nvGo" class="tab ic" title="Aller à cette adresse" aria-label="Aller"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                <button id="nvData" class="tab ic" title="Données du navigateur : vider le cache, effacer les cookies" aria-label="Données du navigateur" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg></button>
               </span>
               <span class="sp"></span>
               <span id="pvNote" class="hint">Aperçu en direct</span>
@@ -185,6 +188,9 @@
             <h3>Navigateur <small>où le robot travaille</small></h3>
             <div class="seg" id="sMode"><button data-mode="embedded">Intégré (dans TurboPR)</button><button data-mode="chrome">Chrome / Edge / Brave (réel)</button></div>
             <p id="sModeHint" class="hint"></p>
+            <div class="fld"><label>Fenêtre</label>
+              <div class="seg" id="sPriv" role="group" aria-label="Fenêtre normale ou privée"><button data-priv="0" title="Fenêtre normale : vos connexions sont gardées d'une fois à l'autre">Normale</button><button data-priv="1" title="Fenêtre privée : rien n'est gardé à la fermeture">Privée</button></div></div>
+            <p id="sPrivHint" class="hint"></p>
             <div id="sChromeOpts">
               <div class="fld"><label for="sBrowserKind">Navigateur à ouvrir</label>
                 <select id="sBrowserKind"><option value="auto">Automatique (Chrome, puis Edge, puis Brave)</option><option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="brave">Brave</option><option value="custom">Autre navigateur…</option></select></div>
@@ -240,6 +246,13 @@
   </div>
 </div>
 
+<div id="nvMenu" class="nvmenu" role="menu" hidden>
+  <div class="nvm-t">Données de ce navigateur</div>
+  <button type="button" role="menuitem" data-scope="cache"><b>Vider le cache</b><span>Libère de la place. Vos connexions sont conservées.</span></button>
+  <button type="button" role="menuitem" data-scope="site"><b>Effacer les données de cette page</b><span id="nvSiteT">Cookies et stockage du site ouvert : vous serez déconnecté(e) de ce site.</span></button>
+  <button type="button" role="menuitem" data-scope="all" class="warn"><b>Tout effacer</b><span>Cache, cookies et stockage de ce navigateur (site des tâches + Instagram) : il faudra se reconnecter.</span></button>
+  <div id="nvMsg" class="nvm-msg" role="status"></div>
+</div>
 <script src="../core/rules.js"></script>
 <script src="../core/pagescript.js"></script>
 <script src="../core/bot.js"></script>

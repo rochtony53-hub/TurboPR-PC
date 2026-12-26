@@ -46,7 +46,7 @@ let INDEX = '';
   const impl = {
     'readClipboard': async () => calls.clip, 'writeClipboard': async t => { calls.clip = t; return true; },
     // navigateur integre : simule par le pont (la vraie logique est testee dans embedded-test.js et main-ipc-test.js) ; Chrome reel pour le mode Chrome
-    'chrome.open': async cfg => { const id = cfg.id; calls.openIds.push(id + ':' + cfg.mode); if (cfg.mode === 'embedded') { calls.embOpen++; calls.embOpenIds.push(id); emb.open[id] = true; return embSt(id); } calls.open++; await ensure(id); return { alive: true, ...mgrs[id].status() }; },
+    'chrome.open': async cfg => { const id = cfg.id; calls.openIds.push(id + ':' + cfg.mode); (calls.openCfgs = calls.openCfgs || []).push({ id: id, priv: cfg.priv, mode: cfg.mode }); if (cfg.mode === 'embedded') { calls.embOpen++; calls.embOpenIds.push(id); emb.open[id] = true; return embSt(id); } calls.open++; await ensure(id); return { alive: true, ...mgrs[id].status() }; },
     'chrome.attach': async cfg => { await ensure(cfg.id); return { alive: true, ...mgrs[cfg.id].status() }; },
     'chrome.status': async cfg => cfg.mode === 'embedded' ? (emb.open[cfg.id] ? embSt(cfg.id) : { alive: false, connected: false, port: 0, embedded: true }) : mgrs[cfg.id] ? { alive: true, ...mgrs[cfg.id].status() } : { alive: false, connected: false, port: ports[cfg.id] || 0 },
     'embed.layout': async (id, r, show) => { calls.layouts.push([r, show, id]); return true; },
@@ -157,6 +157,12 @@ let INDEX = '';
     ck('… ils ont tourné EN MÊME TEMPS (jamais l’un après l’autre) : ' + N + ' simultanés', maxRun === N, 'max simultanés : ' + maxRun);
     const dv = Object.keys(MS).slice(0, N).map(id => MS[id].count('verify') - before[id]);
     ck('… chaque robot a travaillé sur SON faux compte : 2 vérifications chacun', dv.every(x => x === 2), JSON.stringify(dv));
+    { const lm = await page.$$eval('#lcdMulti .lm', els => els.map(e => ({ id: e.getAttribute('data-id'), d: e.querySelector('.d').textContent, s: e.querySelector('.s').textContent, g: e.querySelector('.g').textContent, w: Math.round(e.getBoundingClientRect().width), h: Math.round(e.getBoundingClientRect().height) })));
+      const box = await page.$eval('#lcdMulti', e => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), hid: e.hidden }; });
+      ck('plusieurs comptes (' + N + ') : UN petit afficheur par navigateur (aujourd’hui · session · écart), les 3 grands afficheurs uniques sont remplacés', lm.length === N && !box.hid && !(await vis('#lcdDay')) && !(await vis('#lcdSession')) && !(await vis('#lcdGap')), JSON.stringify([lm, box]));
+      ck('… chacun a SON compte du jour et SA session (2 tâches chacun)', lm.every(x => parseInt(x.d, 10) >= 2 && x.s === '2'), JSON.stringify(lm));
+      ck('… et reste petit : moins de 70 px de haut, moins de 215 px chacun, rien ne déborde de la fenêtre', box.h <= 70 && lm.every(x => x.w <= 215 && x.h <= 48) && (await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)), JSON.stringify([box, lm.map(x => [x.w, x.h])])); }
+    if (SHOTS && N >= 2) await page.screenshot({ path: path.join(SHOTS, 'multi-' + N + '.png') });
     ck('… chaque robot a envoyé des commandes à SON navigateur', Array.from({ length: N }, (_, i) => (calls.sendIds[String(i + 1)] || 0) - (sends0[String(i + 1)] || 0) > 10).every(Boolean), JSON.stringify([sends0, calls.sendIds]));
     ck('… rien d’interdit (jamais « lien ne marche pas », jamais vérifier sans avoir agi)', forbidden() === 0, forbidden() + '');
     await shot('11-comptes-' + N);
@@ -181,6 +187,15 @@ let INDEX = '';
   ck('robot 3 arrêté : 3 → 2 accepté, la case 3 disparaît, 2 cases côte à côte', (await nChips()) === 2 && calls.removed.includes('3') && (await page.$$('#gridBox .gcell')).length === 2, JSON.stringify(calls.removed));
   await page.reload(); await page.waitForTimeout(900);
   ck('après rechargement : le choix « 2 » est gardé (2 puces, « 2 » actif)', (await nChips()) === 2 && (await cntOn()) === '2', JSON.stringify(await lsGet('prbot-global')));
+  // fenêtre normale / privée, par navigateur (2 comptes ici)
+  await page.click('#instChips [data-id="1"]'); await page.click('#nav button[data-view=settings]'); await page.waitForTimeout(200);
+  ck('réglages : choix « Normale / Privée », « Normale » par défaut', (await page.$$eval('#sPriv button', b => b.map(x => x.textContent).join())) === 'Normale,Privée' && (await page.$eval('#sPriv button.on', e => e.getAttribute('data-priv'))) === '0');
+  await page.click('#sPriv [data-priv="1"]'); await page.waitForTimeout(400);
+  ck('« Privée » : choix gardé pour CE navigateur seulement, texte explicatif, libellé « PRIVÉ » sur son afficheur', (await page.$eval('#sPriv button.on', e => e.getAttribute('data-priv'))) === '1' && /effacée|rien n/.test(await txt('#sPrivHint')) && /PRIVÉ/.test(await page.$eval('#lcdMulti .lm[data-id="1"] .lmh', e => e.textContent)) && !/PRIVÉ/.test(await page.$eval('#lcdMulti .lm[data-id="2"] .lmh', e => e.textContent)), await txt('#sPrivHint'));
+  await page.click('#nav button[data-view=bot]'); await page.click('#instChips [data-id="1"]'); await page.click('#bOpenChrome').catch(() => {}); await page.waitForTimeout(400);
+  ck('ouvrir un navigateur en fenêtre privée : la demande d’ouverture porte « priv » pour lui seul', calls.openCfgs && calls.openCfgs.slice(-1)[0].id === '1' && calls.openCfgs.slice(-1)[0].priv === true && !calls.openCfgs.filter(c => c.id === '2').some(c => c.priv), JSON.stringify(calls.openCfgs && calls.openCfgs.slice(-3)));
+  await page.click('#nav button[data-view=settings]'); await page.click('#sPriv [data-priv="0"]'); await page.waitForTimeout(400); await page.click('#nav button[data-view=bot]');
+  ck('retour en « Normale » : libellé « PRIVÉ » disparu', !/PRIVÉ/.test(await page.$eval('#lcdMulti .lm[data-id="1"] .lmh', e => e.textContent)));
   await page.click('#cntSeg [data-n="1"]'); await page.waitForTimeout(600);
   ck('2 → 1 : un seul navigateur, plus de « Tous » ni « Tout démarrer », le navigateur 1 n’est jamais retiré', (await nChips()) === 1 && (await cntOn()) === '1' && !(await vis('#viewSeg')) && !(await vis('#bAllStart')) && !calls.removed.includes('1'), JSON.stringify(calls.removed));
   await page.click('#cntSeg [data-n="1"]'); await page.waitForTimeout(200);

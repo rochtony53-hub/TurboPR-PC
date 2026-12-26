@@ -127,8 +127,14 @@
       rowItems.forEach(function (i) { var r = R.rewardOf(i.n); if (r >= 0 && reward < 0) reward = r; });
       if (reward < 0) { var mr = /(\d+(?:[.,]\d+)?)\s*[€$]/.exec(txt); if (mr) reward = parseFloat(mr[1].replace(',', '.')); }
       var net = R.titleNet(t.n), kind = R.titleKind(t.n), handle = mh ? mh[1] : '';
-      return { item: t, net: net, kind: kind, handle: handle, places: mp ? parseInt(mp[1], 10) : -1, reward: reward, key: net + '|' + kind + '|' + handle + (handle ? '' : '|' + t.y) };
+      // cle STABLE : sans @pseudo (lignes TurboAbonnés), on prend le texte de la ligne sans le nombre de places (qui baisse) ni la position (qui change au defilement)
+      var sig = txt.replace(/\d+[\s\u00a0\u202f]*(restantes?|left|remaining)/g, '').replace(/places\s*:\s*\d+/g, '').replace(/\s+/g, ' ').slice(0, 90);
+      return { item: t, net: net, kind: kind, handle: handle, places: mp ? parseInt(mp[1], 10) : -1, reward: reward, sig: sig, key: net + '|' + kind + '|' + handle + (handle ? '' : '|' + sig) };
     });
+    (function () {                                                   // deux lignes identiques (meme texte) : on les distingue par leur rang
+      var seen = {};
+      A.rows.forEach(function (r) { if (r.handle) return; var c = seen[r.key] = (seen[r.key] || 0) + 1; if (c > 1) r.key += '#' + c; });
+    })();
 
     // ---- pagination « 81–87 sur 87 » ----
     A.pager = null;
@@ -174,7 +180,7 @@
     this.task = null; this.ig = null; this.skip = new Set(); this.clicks = {};
     this.journal = []; this.errRun = 0; this.unknownTicks = 0; this.gotoAt = 0; this.blank = 0;
     this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false; this.lastRow = null; this.modalCloses = 0;
-    this.sigSame = 0; this.lastSig = ''; this.nav = null; this.needRefresh = false; this.gagnerTries = 0; this.gagnerAt = 0; this.wayIdx = 0; this.lit = null;
+    this.sigSame = 0; this.lastSig = ''; this.pagerAt = 0; this.adoptLogged = false; this.nav = null; this.needRefresh = false; this.gagnerTries = 0; this.gagnerAt = 0; this.wayIdx = 0; this.lit = null;
     this.ownHandles = {};
     this.hold = {}; this.vblk = null; this.so = { n: 0, at: 0 }; this.coolUntil = 0; this.coolN = 0; this.coolWhy = '';
     this.sessionDone = 0; this.dayDone = this.o.dayDone | 0; this.gapUntil = 0; this.gapLong = false; this.cfKind = ''; this.cfSince = 0; this.cfLog = 0;
@@ -351,6 +357,7 @@
     var A = analyzePr(s, this.ownHandles);
     this.A = A;
     (A.own || []).forEach(function (h) { this.ownHandles[h] = 1; }, this);
+    this.adoptRow(A, now);
     if (A.login) { this.setStatus('Connectez-vous à ' + this.site() + ' (dans le navigateur), le bot attend…'); return 2500; }
     if (s.items.length < 3 && !A.known) {
       this.blank++;
@@ -462,6 +469,18 @@
     return this.stepList(A, s, now);
   };
 
+  /** La fenetre de detail (TurboAbonnés surtout) n'a pas toujours de titre lisible : on reprend alors le reseau / le type de la LIGNE qu'on vient de cliquer (moins de 40 s). */
+  P.adoptRow = function (A, now) {
+    var p = A.panel, lr = this.lastRow;
+    if (!p || !lr || !lr.net || now - lr.at > 40000) return;
+    if (p.net && p.kind) return;
+    if (!p.net) p.net = lr.net;
+    if (!p.kind && lr.kind) p.kind = lr.kind;
+    if (!p.handle && lr.handle) p.handle = lr.handle;
+    p.key = lr.key; p.adopted = true;
+    if (!this.adoptLogged) { this.adoptLogged = true; this.log('La fenêtre n’a pas de titre lisible : je reprends la ligne cliquée (' + lr.net + ', ' + (lr.kind === 1 ? 'abonnement' : lr.kind === 2 ? 'J’aime' : 'type ' + lr.kind) + ')'); }
+  };
+
   /** Cle de la ligne dont la fenetre « en cours de vérification » est ouverte : celle de la fenetre si elle montre le @pseudo, sinon celle de la ligne cliquee il y a moins de 30 s. */
   P.bannerKey = function (A, now) {
     var p = A.panel; if (!p) return '';
@@ -473,14 +492,27 @@
 
   P.closeSheet = async function (A, s) {
     this.modalCloses++;
-    if (this.modalCloses > 6) { this.modalCloses = 0; this.log('Fenêtre impossible à fermer : rechargement'); await this.a.reload('pr'); return 2000; }
-    if (this.modalCloses % 2 === 1) { await this.a.key('pr', 'Escape'); this.setStatus('Je ferme la fenêtre (Échap)'); }
-    else {
-      var d = s.dialogs && s.dialogs[0];
-      var x = d ? Math.max(6, d.x - 14) : 8, y = d ? Math.round(d.y + 10) : Math.round(s.h / 2);
-      await this.a.click('pr', x, y);
-      this.setStatus('Je ferme la fenêtre (clic sur le fond)');
-    }
+    var k = this.modalCloses;
+    if (k > 8) { this.modalCloses = 0; this.log('Fenêtre impossible à fermer : rechargement'); await this.a.reload('pr'); return 2000; }
+    var d = s.dialogs && s.dialogs[0];
+    // bouton « fermer » (×, X, Fermer) de la fenetre, s'il y en a un
+    var closeBtn = s.items.filter(function (i) {
+      return i.on && !i.cov && /^(×|✕|✖|x|fermer|close|fermer la fenêtre|fermer la fenetre)$/.test(i.n) && (!d || (cx(i) >= d.x - 30 && cx(i) <= d.x + d.w + 30 && cy(i) >= d.y - 30 && cy(i) <= d.y + 120));
+    }).sort(function (a, b) { return (b.clk ? 1 : 0) - (a.clk ? 1 : 0); })[0];
+    // points du FOND (hors fenetre) : a gauche, a droite, au-dessus, en dessous ; une fenetre pleine largeur (feuille du bas) n'a que le dessus
+    var pts = [];
+    if (d) {
+      if (d.x > 24) pts.push([Math.round(d.x / 2), Math.round(Math.min(s.h - 8, Math.max(8, d.y + 14)))]);
+      if (s.w - (d.x + d.w) > 24) pts.push([Math.round((s.w + d.x + d.w) / 2), Math.round(Math.min(s.h - 8, Math.max(8, d.y + 14)))]);
+      if (d.y > 24) pts.push([Math.round(d.x + d.w / 2), Math.round(d.y / 2)]);
+      if (s.h - (d.y + d.h) > 24) pts.push([Math.round(d.x + d.w / 2), Math.round((s.h + d.y + d.h) / 2)]);
+    } else pts.push([8, Math.round(s.h / 2)]);
+    var bd = pts.length ? pts[Math.floor(k / 2) % pts.length] : null;
+    if (k === 1 || k === 4) { await this.a.key('pr', 'Escape'); this.setStatus('Je ferme la fenêtre (Échap)'); }
+    else if (closeBtn && (k === 2 || k === 6)) { await this.click('pr', closeBtn, 'Fenêtre : bouton « fermer »'); }
+    else if (bd && k !== 8) { await this.a.click('pr', bd[0], bd[1]); this.setStatus('Je ferme la fenêtre (clic sur le fond)'); }
+    else if (k === 8) { await this.a.back('pr'); this.log('Fenêtre : retour arrière du navigateur'); }
+    else { await this.a.key('pr', 'Escape'); }
     return 900;
   };
 
@@ -650,7 +682,7 @@
       if (lr && lr.key === cand.key && now - lr.at < 20000) {
         lr.n++;
         if (lr.n >= 3) { this.skip.add(cand.key); this.log('La ligne ne s’ouvre pas : ignorée (' + cand.key + ')'); this.lastRow = null; return 500; }
-      } else this.lastRow = { key: cand.key, at: now, n: 1 };
+      } else this.lastRow = { key: cand.key, at: now, n: 1, net: cand.net, kind: cand.kind, handle: cand.handle };
       this.setStatus('Je choisis : ' + cand.item.t + (cand.handle ? ' @' + cand.handle : ''));
       await this.click('pr', cand.item, 'Ligne : ' + cand.item.t + (cand.handle ? ' @' + cand.handle : '') + (cand.reward >= 0 ? ' ($' + cand.reward + ')' : ''));
       return 1300;
@@ -666,8 +698,11 @@
   P.findWay = async function (A, s, now) {
     this.unknownTicks++;
     var n = this.unknownTicks;
+    // la page se (re)dessine : liste qui se recharge apres « page suivante », ou premiers instants d'un chargement. On ATTEND avant de repartir au menu (sinon on revient a la page 1 en boucle).
+    var settling = this.pagerAt && now - this.pagerAt < 12000;
+    if (n <= 3 || (settling && n <= 10)) { this.setStatus(settling ? 'La liste se recharge, j’attends…' : 'Page en chargement, j’attends…'); return 1300; }
     this.setStatus('Page ' + this.site() + ' non reconnue : j’appuie « Tâches » du menu…');
-    if (n === 1) this.log('Page ' + this.site() + ' non reconnue : je reviens à la liste par le menu « Tâches » (sous « Gagner »)');
+    if (n === 4 || (settling && n === 11)) this.log('Page ' + this.site() + ' non reconnue : je reviens à la liste par le menu « Tâches » (sous « Gagner »)');
     var start = this.wayIdx || 0;                                         // chaque tour essaie le moyen SUIVANT (applicable) de la liste, puis recommence
     for (var k = 0; k < WAYS.length; k++) {
       var wi = (start + k) % WAYS.length, w = WAYS[wi];
@@ -699,6 +734,11 @@
 
   /** Rien d'acceptable a l'ecran : defiler, page suivante, filtre « Instagram », puis attendre et recharger. */
   P.explore = async function (A, s, now) {
+    // des taches d'AUTRES reseaux (X, YouTube, TikTok...) se melangent a Instagram : on appuie d'abord le filtre « Instagram » (inutile de parcourir 10 pages de taches non gerees)
+    if (!this.pass.netTried && A.rows.some(function (r) { return r.net && r.net !== 'instagram'; })) {
+      var igf = A.on.filter(function (i) { return /^instagram(\s+\d+)?$/.test(i.n) && i.clk && (cx(i) < s.w * 0.3 || cy(i) < s.h * 0.45); })[0];
+      if (igf) { this.pass.netTried = true; await this.click('pr', igf, 'Des tâches d’autres réseaux sont mélangées : filtre « Instagram »'); this.needTop = true; return 1500; }
+    }
     var sc = this.listScroller(A, s);
     var r = await this.a.scroll('pr', sc.id, Math.max(160, Math.round(sc.h * 0.8)));
     if (r && r.after > r.before + 1) { this.pass.scrolls++; this.setStatus('Je fais défiler la liste (' + r.after + '/' + r.max + ')'); return 700; }
@@ -706,6 +746,7 @@
     if (pg && !pg.last && pg.next) {
       this.pass.pages++; this.needTop = true;
       await this.click('pr', pg.next, 'Page suivante de la liste (' + pg.info.t + ')');
+      this.pagerAt = now;                                                  // la liste se recharge : on la laisse se redessiner avant de dire « page non reconnue »
       return 1600;
     }
     if (!this.pass.netTried) {
@@ -765,6 +806,7 @@
       this.stage = 'pr'; this.ig = null; await this.a.show('pr'); this.emit();
       return 1000;
     }
+    if (on.some(function (i) { return R.isRestricted(i.n); })) { this.log('Profil restreint (âge minimum / accès limité) : tâche impossible, je la laisse (jamais « Le lien ne fonctionne pas »)'); return this.finishIg(false, 'profil restreint'); }
     if (on.some(function (i) { return R.isUnavailable(i.n); })) { this.log('Profil / publication indisponible : tâche annulée (jamais « Le lien ne fonctionne pas »)'); return this.finishIg(false, 'profil indisponible'); }
     // la page doit etre la CIBLE du lien : l'utilisateur a pu naviguer dans l'onglet, ou Instagram a redirige ailleurs
     if (this.isIg(s.url) && !/\/accounts\/|\/challenge|\/login/.test(s.url) && !R.igSameTarget(ig.url, s.url)) {
@@ -892,6 +934,14 @@
 
   /** Fenetre Instagram qui gene (« Pas maintenant », « Plus tard ») : on la ferme (4 fois au plus par page). */
   P.igDismiss = async function (s, ig, now) {
+    // feuille « Connaissez-vous X ? » : on CONFIRME avec « Suivre quand même » (jamais « Annuler », qui abandonne l'abonnement)
+    var fa = s.items.filter(function (i) { return i.on && !i.cov && i.clk && R.isFollowAnyway(i.n); })[0];
+    if (fa && (ig.anywayN || 0) < 4) {
+      if (now - (ig.anywayAt || 0) < 1800) return 600;
+      ig.anywayAt = now; ig.anywayN = (ig.anywayN || 0) + 1; ig.clicked = true;
+      await this.click('ig', fa, 'Instagram : « ' + fa.t + ' » (confirmation de l’abonnement)');
+      return 1200;
+    }
     var d = s.items.filter(function (i) { return i.on && !i.cov && i.clk && R.isIgDismiss(i.n); })[0];
     if (!d || (ig.dismissN || 0) >= 4 || now - (ig.dismissAt || 0) < 2500) return 0;
     ig.dismissAt = now; ig.dismissN = (ig.dismissN || 0) + 1;

@@ -16,7 +16,7 @@
   var noop = function () { /* ignore */ };
 
   // ================================================================ les navigateurs (instances)
-  var insts = {}, G = { count: 1, sel: '1', grid: false, nopan: false };
+  var menuOpen = false, insts = {}, G = { count: 1, sel: '1', grid: false, nopan: false };
   try { var gj = JSON.parse(storage.getItem('prbot-global') || '{}'); if (gj.nopan === true) G.nopan = true; if (gj.count >= 1 && gj.count <= MAX) G.count = gj.count | 0; if (IDS.indexOf(gj.sel) >= 0 && gj.sel <= String(G.count)) G.sel = gj.sel; G.grid = !!gj.grid && G.count > 1; } catch (e) { /* neuf */ }
   function saveG() { try { storage.setItem('prbot-global', JSON.stringify(G)); } catch (e) { /* ignore */ } }
 
@@ -107,6 +107,10 @@
     $('rmRow').hidden = !(G.count > 1 && G.sel === String(G.count));
     renderKnob(); paintSite();
     Array.prototype.forEach.call(document.querySelectorAll('#sMode button'), function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === p.mode); });
+    Array.prototype.forEach.call($('sPriv').children, function (b) { b.classList.toggle('on', (b.getAttribute('data-priv') === '1') === !!p.priv); });
+    $('sPrivHint').textContent = p.priv
+      ? (p.mode === 'chrome' ? 'Fenêtre privée (incognito) : Chrome / Edge / Brave s’ouvre en navigation privée avec un profil à part ; rien n’est gardé à la fermeture, il faut se reconnecter à la main à chaque ouverture.' : 'Fenêtre privée : la session reste en mémoire et est effacée quand on ferme le navigateur ; il faut se reconnecter à la main à chaque ouverture. (Cela ne change ni votre adresse IP ni votre ordinateur.)')
+      : 'Fenêtre normale : vos connexions sont gardées d’une fois à l’autre.';
     applyMode();
   }
   function onSetting(patch) { I().store.set(patch); fillSettings(); applyLive(I()); paintPrep(); paintDay(); }
@@ -122,6 +126,18 @@
       inst.chromeSt = null; inst.emb = { pr: null, ig: null };
       onSetting({ mode: m }); buildGrid();
       if (api) { if (m === 'embedded') openBrowser(inst, true).catch(noop); else pollChrome(); }
+    };
+  });
+  Array.prototype.forEach.call($('sPriv').children, function (b) {
+    b.onclick = async function () {
+      var inst = I(), want = b.getAttribute('data-priv') === '1';
+      if (want === !!inst.P().priv) return;
+      if (runningOf(inst)) { logLine('Arrêtez le robot avant de changer de fenêtre (normale / privée)'); say('chromeMsg', 'Arrêtez d’abord le robot', 'bad'); return; }
+      var wasOpen = !!(inst.chromeSt && (inst.chromeSt.connected || inst.chromeSt.alive));
+      if (api && wasOpen) { try { await api.chrome.quit(inst.id); } catch (e) { say('chromeMsg', e.message, 'bad'); return; } }
+      inst.chromeSt = null; inst.emb = { pr: null, ig: null };
+      onSetting({ priv: want }); buildGrid(); renderInst();
+      if (api && wasOpen) { if (inst.isEmb()) openBrowser(inst, true).catch(noop); else say('chromeMsg', 'Navigateur fermé : cliquez « Ouvrir » pour le rouvrir en fenêtre ' + (want ? 'privée' : 'normale'), 'ok'); }
     };
   });
   $('bReset').onclick = function () { var keep = { skin: P().skin }; I().store.reset(); I().store.set(keep); fillSettings(); applyLive(I()); };
@@ -176,6 +192,7 @@
   }
   var IDLE = new window.PRBot.Bot({ now: Date.now, sleep: function () { return Promise.resolve(); } }, {}).state();
   function paintDay() {
+    paintMulti();
     var inst = I(), p = inst.P(), n = inst.stats.doneToday();
     $('lcdDay').textContent = p.maxPerDay > 0 ? n + ' / ' + p.maxPerDay : String(n);
     var goal = p.maxPerDay > 0 ? p.maxPerDay : 50, t7 = inst.stats.total7()[0];
@@ -210,7 +227,7 @@
       : 'Vérification de sécurité en cours : validez-la vous-même dans la page du navigateur, le robot attend.';
     renderLogs(st.journal); paintDay();
   }
-  function onTaskDone(inst, t) { inst.stats.done(t && t.kind); if (isSel(inst)) paintDay(); }
+  function onTaskDone(inst, t) { inst.stats.done(t && t.kind); if (isSel(inst)) paintDay(); paintMulti(); }
 
   // ---- afficheur d'activité (décoratif : il monte à chaque ligne du journal)
   setInterval(function () {
@@ -287,8 +304,35 @@
   Array.prototype.forEach.call($('siteSeg').children, function (b) { b.onclick = function () { setSite(I(), b.getAttribute('data-site')); }; });
 
   // ================================================================ barre des navigateurs, vue « Tous »
-  function chipLabel(inst) { return 'Navigateur ' + inst.id; }
+  function chipLabel(inst) { return 'Navigateur ' + inst.id + (inst.P().priv ? ' · privé' : ''); }
+  /** Plusieurs comptes : un petit afficheur par navigateur (aujourd'hui · session · écart). */
+  function buildMulti() {
+    var box = $('lcdMulti'), multi = G.count >= 2;
+    box.innerHTML = ''; box.hidden = !multi; document.querySelector('.lcds').classList.toggle('multi', multi); document.querySelector('.lcds').classList.toggle('many', G.count >= 3);
+    if (!multi) return;
+    list().forEach(function (inst) {
+      var d = document.createElement('div'); d.className = 'lcd lm'; d.setAttribute('data-id', inst.id);
+      d.innerHTML = '<div class="lmh"></div><div class="lmv"><div><u>auj.</u><i class="d">0</i></div><div><u>ses.</u><i class="s">0</i></div><div><u class="lf">écart</u><u class="ls">éc.</u><i class="g">—</i></div></div>';
+      d.onclick = function () { select(inst.id); };
+      box.appendChild(d);
+    });
+    paintMulti();
+  }
+  function paintMulti() {
+    if (G.count < 2) return;
+    list().forEach(function (inst) {
+      var d = $('lcdMulti').querySelector('.lm[data-id="' + inst.id + '"]'); if (!d) return;
+      var st = inst.last, p = inst.P(), n = inst.stats.doneToday();
+      d.classList.toggle('sel', isSel(inst));
+      var h = d.querySelector('.lmh'); h.textContent = 'N' + inst.id; if (p.priv) { var sm = document.createElement('small'); sm.textContent = 'PRIVÉ'; h.appendChild(sm); }
+      d.querySelector('.d').textContent = p.maxPerDay > 0 ? n + '/' + p.maxPerDay : String(n);
+      d.querySelector('.s').textContent = st ? String(st.sessionDone) : '0';
+      d.querySelector('.g').textContent = st && st.gapLeft > 0 ? Math.ceil(st.gapLeft / 1000) + 's' : '—';
+      d.title = 'Navigateur ' + inst.id + ' : aujourd’hui ' + n + (p.maxPerDay > 0 ? ' sur ' + p.maxPerDay : '') + ' · session ' + (st ? st.sessionDone : 0) + ' · écart ' + (st && st.gapLeft > 0 ? Math.ceil(st.gapLeft / 1000) + ' s' : '—');
+    });
+  }
   function paintChips() {
+    paintMulti();
     var box = $('instChips');
     list().forEach(function (inst) {
       var b = box.querySelector('[data-id="' + inst.id + '"]'); if (!b) return;
@@ -310,6 +354,7 @@
     });
     $('bAddInst').hidden = G.count >= MAX;
     Array.prototype.forEach.call($('cntSeg').children, function (b) { var on = String(b.getAttribute('data-n')) === String(G.count); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    buildMulti();
     $('viewSeg').hidden = G.count < 2; $('bAllStart').hidden = G.count < 2; $('bAllStop').hidden = G.count < 2;
     Array.prototype.forEach.call($('viewSeg').children, function (b) { b.classList.toggle('on', (b.getAttribute('data-v') === 'grid') === !!G.grid); });
     document.querySelector('.stage').classList.toggle('multi', !!G.grid);
@@ -347,7 +392,7 @@
       Array.prototype.forEach.call(c.querySelectorAll('.gt[data-t="pr"]'), function (b) { b.textContent = siteOf(inst).short; b.title = siteOf(inst).name; });
       var jl = (inst.bot ? inst.bot.journal : inst.uiLog), cnt = st ? st.stats : null;
       c.querySelector('.gl').textContent = jl.length ? jl.slice(-2).join('\n') : 'Prêt';
-      c.querySelector('.gc').textContent = (st ? '✔ ' + st.sessionDone : '✔ 0') + (cnt ? ' · ⤫ ' + (cnt.cancelled + cnt.skipped) : '') + ' · auj. ' + inst.stats.doneToday();
+      c.querySelector('.gc').textContent = (st ? '✔ ' + st.sessionDone : '✔ 0') + (cnt ? ' · ⤫ ' + (cnt.cancelled + cnt.skipped) : '') + ' · auj. ' + inst.stats.doneToday() + (st && st.gapLeft > 0 ? ' · écart ' + Math.ceil(st.gapLeft / 1000) + ' s' : '');
       c.querySelector('.gplay').disabled = run || inst.starting; c.querySelector('.gstop').disabled = !run;
       Array.prototype.forEach.call(c.querySelectorAll('.gt'), function (b) { b.classList.toggle('on', b.getAttribute('data-t') === inst.previewTab); });
       var gv = c.querySelector('.gv');
@@ -411,7 +456,7 @@
   Array.prototype.forEach.call($('viewSeg').children, function (b) { b.onclick = function () { G.grid = b.getAttribute('data-v') === 'grid' && G.count > 1; saveG(); renderInst(); syncLayout(); }; });
 
   // ================================================================ navigateur : intégré (par défaut) ou Chrome / Edge / Brave réel
-  function cfg(inst) { inst = inst || I(); var p = inst.P(); return { id: inst.id, port: p.port, browserPath: p.browserPath, mode: p.mode, browser: p.browser, site: p.site }; }
+  function cfg(inst) { inst = inst || I(); var p = inst.P(); return { id: inst.id, port: p.port, browserPath: p.browserPath, mode: p.mode, browser: p.browser, site: p.site, priv: !!p.priv }; }
 
   function applyMode() {
     var e = isEmb(), p = P();
@@ -454,6 +499,7 @@
         var integ = inst.isEmb(), rect = sbr, show;
         if (grid) { var gv = document.querySelector('.gcell[data-id="' + inst.id + '"] .gv'); if (gv) rect = visRect(gv); show = integ && view === 'bot'; }
         else show = integ && view === 'bot' && isSel(inst);
+        if (menuOpen) show = false;                                          // menu « données » ouvert : il doit passer AU-DESSUS de la vue native
         if (rect.width < 60 || rect.height < 40) show = false;                 // presque plus rien de visible (zone défilée hors écran) : la vue native se range hors de l'écran, le robot continue
         var key = integ + '|' + show + '|' + rect.x + '|' + rect.y + '|' + rect.width + '|' + rect.height;
         if (key === lastLay[inst.id]) return;
@@ -471,7 +517,8 @@
     var inst = I();
     if (!inst.isEmb()) return;
     var e = inst.emb[inst.previewTab];
-    $('nvUrl').textContent = e && e.url ? shortUrl(e.url) || '—' : '—'; $('nvUrl').title = e && e.url ? e.url : '';
+    if (document.activeElement !== $('nvUrl')) { $('nvUrl').value = e && e.url ? e.url : ''; $('nvUrl').title = e && e.url ? e.url : 'Adresse de la page : tapez un lien puis Entrée'; }
+    var conn = !!(inst.chromeSt && inst.chromeSt.connected); $('nvGo').disabled = !conn; $('nvData').disabled = !conn;
     $('nvBack').disabled = !(e && e.canBack); $('nvFwd').disabled = !(e && e.canForward);
     $('nvReload').disabled = !(inst.chromeSt && inst.chromeSt.connected);
   }
@@ -479,6 +526,46 @@
   $('nvBack').onclick = function () { nav('back'); };
   $('nvFwd').onclick = function () { nav('forward'); };
   $('nvReload').onclick = function () { nav('reload'); };
+  // adresse modifiable : on tape un lien (http / https), Entrée pour y aller ; Échap annule
+  function goUrl() {
+    var inst = I(), v = $('nvUrl').value.trim();
+    if (!v || !api || !api.embed) return;
+    api.embed.goto(inst.id, inst.previewTab, v).then(function (u) { $('nvUrl').value = u; $('nvUrl').blur(); say('chromeMsg', 'Ouverture : ' + shortUrl(u), 'ok'); })
+      .catch(function (e) { say('chromeMsg', String(e && e.message || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''), 'bad'); });
+  }
+  $('nvUrl').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); goUrl(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); $('nvUrl').blur(); paintNav(); }
+  });
+  $('nvUrl').addEventListener('focus', function () { var el = $('nvUrl'); setTimeout(function () { try { el.select(); } catch (x) { /* ignore */ } }, 0); });
+  $('nvUrl').addEventListener('blur', function () { paintNav(); });
+  $('nvGo').addEventListener('mousedown', function (e) { e.preventDefault(); });          // garde le texte tape : sinon le champ perd le focus et se remet a l'adresse reelle AVANT le clic
+  $('nvGo').onclick = goUrl;
+  // menu « données » : cache / cookies d'une page / tout. La vue native passe AU-DESSUS de la page : elle se range pendant que le menu est ouvert.
+  function setMenu(open) {
+    var mn = $('nvMenu'); menuOpen = !!open; mn.hidden = !open;
+    if (open) {
+      var r = $('nvData').getBoundingClientRect(), inst = I(), e = inst.emb[inst.previewTab], host = '';
+      try { host = e && e.url ? new URL(e.url).hostname : ''; } catch (x) { host = ''; }
+      $('nvSiteT').textContent = host ? 'Cookies et stockage de « ' + host + ' » : vous serez déconnecté(e) de ce site.' : 'Aucune page ouverte.';
+      $('nvMsg').textContent = ''; $('nvMsg').className = 'nvm-msg';
+      mn.style.top = Math.round(r.bottom + 6) + 'px'; mn.style.left = Math.max(8, Math.round(Math.min(r.right - 300, window.innerWidth - 308))) + 'px';
+    }
+    syncLayout();
+  }
+  $('nvData').onclick = function (e) { e.stopPropagation(); setMenu($('nvMenu').hidden); };
+  document.addEventListener('mousedown', function (e) { if (!$('nvMenu').hidden && !e.target.closest('#nvMenu') && !e.target.closest('#nvData')) setMenu(false); }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('nvMenu').hidden) { e.stopImmediatePropagation(); setMenu(false); } }, true);
+  $('nvMenu').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-scope]'); if (!b || !api || !api.embed) return;
+    var scope = b.getAttribute('data-scope'), inst = I();
+    if (scope === 'site' && !/« /.test($('nvSiteT').textContent)) { $('nvMsg').textContent = 'Aucune page ouverte à effacer.'; $('nvMsg').className = 'nvm-msg bad'; return; }
+    if (scope !== 'cache' && !window.confirm(scope === 'all' ? 'Tout effacer (cache, cookies, stockage) dans ce navigateur ?\n\nVous serez déconnecté(e) de PR.SOCIAL / TurboAbonnés et d’Instagram : il faudra vous reconnecter à la main.' : 'Effacer les cookies et le stockage de cette page ?\n\nVous serez déconnecté(e) de ce site : il faudra vous reconnecter à la main.')) return;
+    api.embed.clear(inst.id, scope, inst.previewTab).then(function () {
+      var t = scope === 'cache' ? 'Cache vidé (connexions conservées).' : scope === 'site' ? 'Données de la page effacées.' : 'Tout est effacé : reconnectez-vous.';
+      say('chromeMsg', t, 'ok'); setMenu(false);
+    }).catch(function (x) { $('nvMsg').textContent = String(x && x.message || x).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''); $('nvMsg').className = 'nvm-msg bad'; });
+  });
   if (api && api.embed) api.embed.onState(function (id, s) { var inst = insts[id]; if (!inst || !s || (s.tab !== 'pr' && s.tab !== 'ig')) return; inst.emb[s.tab] = s; if (isSel(inst) && s.tab === inst.previewTab) paintNav(); });
 
   function showStageTabs(inst) { $('tPr').classList.toggle('on', inst.previewTab === 'pr'); $('tIg').classList.toggle('on', inst.previewTab === 'ig'); }

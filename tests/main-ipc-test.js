@@ -38,7 +38,7 @@ const fakeElectron = {
   ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
   clipboard: { readText: () => clip, writeText: t => { clip = t; } },
   get WebContentsView() { return embedded.E.WebContentsView; },
-  session: { fromPartition: p => ({ setPermissionRequestHandler(f) { this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p }) },
+  get session() { return embedded.E.session; },
   shell: { openExternal: async u => { opened.push(u); }, beep() {} },
   Notification: class { static isSupported() { return true; } constructor(o) { notes.push(o); } show() {} },
   ipcRenderer: { invoke: async (ch, ...a) => { if (!handlers[ch]) throw new Error('canal inconnu ' + ch); return handlers[ch]({}, ...a); }, on() {}, removeListener() {} },
@@ -175,6 +175,11 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     await api().chrome.io.activate('1', 'pr');
     ck('boutons ◀ ▶ ⟳ : « recharger », « précédent », « suivant » acceptés sans erreur', (await fails(api().embed.nav('1', 'pr', 'reload'))) === null && (await fails(api().embed.nav('1', 'pr', 'back'))) === null && (await fails(api().embed.nav('1', 'ig', 'forward'))) === null);
     ck('… action inconnue refusée', /inconnue/.test(await fails(api().embed.nav('1', 'pr', 'zzz')) || ''));
+    const gu = await api().embed.goto('1', 'pr', 'localhost:9/tasks?ipc=1');
+    ck('adresse tapée : « embed.goto » ouvre l’adresse (https:// ajouté si absent)', /^https:\/\/localhost:9\/tasks\?ipc=1$/.test(gu), String(gu));
+    ck('adresse tapée : javascript: / file: refusés par le programme principal', /http/.test(await fails(api().embed.goto('1', 'pr', 'javascript:alert(1)')) || '') && /http/.test(await fails(api().embed.goto('1', 'pr', 'file:///C:/Windows/win.ini')) || ''));
+    ck('menu données : « cache » accepté, choix inconnu refusé', (await fails(api().embed.clear('1', 'cache', 'pr'))) === null && /inconnu/.test(await fails(api().embed.clear('1', 'zzz', 'pr')) || ''));
+    ck('menu données : « cache » vide le cache des 2 sessions du navigateur 1 seulement', ['persist:prsocial', 'persist:instagram'].every(p => embedded.log.ses[p] && embedded.log.ses[p].calls.some(c => c[0] === 'cache')) && !Object.keys(embedded.log.ses).some(p => /-2$|-3$/.test(p) && embedded.log.ses[p].calls.some(c => c[0] === 'cache')), JSON.stringify(Object.keys(embedded.log.ses)));
     await api().embed.layout('1', { x: 410, y: 140, width: 860, height: 520 }, false);
     ck('panneau ouvert (Réglages…) : les vues sont cachées hors écran, taille gardée', vs[0].bounds.x >= OFF && vs[1].bounds.x >= OFF && vs[0].bounds.width === 860);
     await api().embed.layout('1', { x: 'a', y: 0, width: -5, height: 'zz' }, true);
@@ -233,11 +238,25 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     const s3 = await api().chrome.open(Object.assign({}, c3, { mode: 'chrome', port: await (async () => { for (let q = 9770; q < 9860; q++) if (await portFree(q)) return q; })() }));
     ck('navigateur 3 en mode Chrome : connecté à son propre port, sans vue intégrée de plus', s3.connected && !s3.embedded && s3.port > 0 && cw0.children.length === 4, JSON.stringify(s3) + ' / ' + cw0.children.length);
     await api().chrome.quit('3'); await wait(500);
+    const s3p = await api().chrome.open(Object.assign({}, c3, { priv: true, mode: 'chrome', port: await (async () => { for (let q = 9770; q < 9860; q++) if (await portFree(q)) return q; })() })); await wait(300);
+    const pids = require('child_process').execSync("ps -eo args | grep -- '--user-data-dir=.*chrome-profile-priv-3' | grep -v grep || true").toString();
+    ck('mode Chrome + fenêtre privée : lancé en incognito avec son profil privé à part', s3p.connected && /--incognito/.test(pids) && /chrome-profile-priv-3/.test(pids), pids.slice(0, 300));
+    await api().chrome.quit('3'); await wait(500);
     ck('fermer le navigateur 3 ne touche pas le navigateur 1', (await api().chrome.status({ id: '1', mode: 'embedded' })).connected);
     // suppression d'un navigateur
     await api().chrome.remove('2');
     ck('Supprimer le navigateur 2 : ses vues sont retirées de la fenêtre, le 1 reste', cw0.children.length === 2 && !(await api().chrome.status(c2)).connected && (await api().chrome.status({ id: '1', mode: 'embedded' })).connected, String(cw0.children.length));
     ck('événements : l’état des pages porte le numéro du navigateur', cw0.sent.some(a => a[0] === 'embed:state' && a[1] === '1') && cw0.sent.some(a => a[0] === 'embed:state' && a[1] === '2'), JSON.stringify([...new Set(cw0.sent.filter(a => a[0] === 'embed:state').map(a => a[1]))]));
+    // fenêtre PRIVÉE : partitions en mémoire (sans « persist: »), effacées à la fermeture
+    ck('fenêtre privée : partitions en mémoire, propres à chaque navigateur, sans « persist: »', JSON.stringify(m.partsOf('2', true)) === JSON.stringify({ pr: 'prsocial-priv-2', ig: 'instagram-priv-2' }) && !/persist/.test(JSON.stringify(m.partsOf('4', true))) && m.cfgOf({ priv: true }).priv === true && m.cfgOf({ priv: 'oui' }).priv === false && m.cfgOf({}).priv === false);
+    const c4 = { id: '4', port: 9303, browserPath: '', mode: 'embedded', browser: 'auto', priv: true };
+    const s4 = await api().chrome.open(c4); await wait(500);
+    ck('navigateur 4 ouvert en fenêtre privée : connecté, libellé « privé », sessions en mémoire', s4.connected && /privé/.test(s4.browser) && embedded.log.parts.slice(-2).join() === 'prsocial-priv-4,instagram-priv-4', JSON.stringify([s4.browser, embedded.log.parts.slice(-2)]));
+    await api().chrome.quit('4'); await wait(300);
+    ck('fermer la fenêtre privée efface tout ce qu’elle avait retenu', ['prsocial-priv-4', 'instagram-priv-4'].every(p => embedded.log.ses[p].calls.some(c => c[0] === 'storage' && c[1] === 'all') && embedded.log.ses[p].calls.some(c => c[0] === 'cache')), JSON.stringify(embedded.log.ses['prsocial-priv-4'].calls));
+    const s4n = await api().chrome.open(Object.assign({}, c4, { priv: false })); await wait(500);
+    ck('même navigateur rouvert en fenêtre normale : retrouve ses connexions d’origine (persist:)', s4n.connected && !/privé/.test(s4n.browser) && embedded.log.parts.slice(-2).join() === 'persist:prsocial-4,persist:instagram-4', JSON.stringify([s4n.browser, embedded.log.parts.slice(-2)]));
+    await api().chrome.quit('4');
     await api().chrome.remove('1'); ck('tous retirés : plus aucune vue', cw0.children.length === 0);
   }
 

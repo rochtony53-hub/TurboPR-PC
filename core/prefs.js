@@ -24,6 +24,7 @@
     browserPath: '',         // chemin d'un autre navigateur (vide = Chrome / Edge / Brave auto)
     skin: 'pro',             // 'pro' | 'gamer'
     autoConnect: true,       // reconnecter a Chrome au demarrage si deja ouvert
+    priv: false,             // fenetre PRIVEE (navigateur integre : session en memoire ; Chrome : mode incognito) : rien n'est garde a la fermeture
     site: 'pr'               // site des taches de CE navigateur : 'pr' (PR.SOCIAL) | 'turbo' (TurboAbonnes)
   };
 
@@ -68,6 +69,7 @@
     r.skin = o.skin === 'gamer' ? 'gamer' : 'pro';
     r.autoConnect = bool(o.autoConnect, D.autoConnect);
     r.site = o.site === 'turbo' ? 'turbo' : 'pr';
+    r.priv = o.priv === true;
     return r;
   }
 

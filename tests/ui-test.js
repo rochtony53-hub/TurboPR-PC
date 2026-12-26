@@ -27,7 +27,7 @@ let INDEX = '';
   const T0 = Date.now(), clock = { off: 0, get now() { return Date.UTC(2026, 11, 20, 10, 0, 0) + (Date.now() - T0) + this.off; } };
   const lm = new LicenseManager({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'ui-lic-')), pubkeyB64: V.pubkey, seed: V.seeds.dev1, now: () => clock.now, netTime: async () => clock.now, tzOffsetMs: () => 0 });
   const m2 = await startMocks({});                            // 2e faux PR.SOCIAL / Instagram : le navigateur 2 est un AUTRE compte
-  const calls = { sites: [], open: 0, wa: 0, tg: 0, copyDev: 0, fullscreen: [], notify: [], shots: [], sends: 0, clip: '', embOpen: 0, embOpenIds: [], openIds: [], layouts: [], navs: [], activated: [], removed: [], sendIds: {} }, emb = { open: {} };
+  const calls = { sites: [], open: 0, wa: 0, tg: 0, copyDev: 0, fullscreen: [], notify: [], shots: [], sends: 0, clip: '', embOpen: 0, embOpenIds: [], openIds: [], layouts: [], navs: [], gotos: [], clears: [], activated: [], removed: [], sendIds: {} }, emb = { open: {} };
   const mgrs = {}, ports = {};
   const mockOf = id => (id === '2' ? m2 : m);
   const ensure = async id => {
@@ -48,6 +48,8 @@ let INDEX = '';
     'chrome.status': async cfg => cfg.mode === 'embedded' ? (emb.open[cfg.id] ? embSt(cfg.id) : { alive: false, connected: false, port: 0, embedded: true }) : mgrs[cfg.id] ? { alive: true, ...mgrs[cfg.id].status() } : { alive: false, connected: false, port: ports[cfg.id] || 0 },
     'embed.layout': async (id, r, show) => { calls.layouts.push([r, show, id]); return true; },
     'embed.nav': async (id, tab, action) => { calls.navs.push([tab, action, id]); return true; },
+    'embed.goto': async (id, tab, url) => { calls.gotos.push([tab, url, id]); if (/^(javascript|file):/i.test(url)) throw new Error('Seules les adresses http(s) sont permises'); return /^https?:/.test(url) ? url : 'https://' + url; },
+    'embed.clear': async (id, scope, tab) => { calls.clears.push([scope, tab, id]); return { ok: 1 }; },
     'chrome.site': async (id, site) => { calls.sites.push([id, site]); return true; },
     'chrome.disconnect': async id => { if (mgrs[id]) mgrs[id].disconnect(); return true; },
     'chrome.quit': async id => { if (mgrs[id]) await mgrs[id].quitBrowser(); delete mgrs[id]; return true; },
@@ -167,9 +169,39 @@ let INDEX = '';
   await page.click('#tIg'); await page.waitForTimeout(150);
   ck('onglet Instagram : demandé au navigateur intégré et affiché', calls.activated.includes('ig') && await page.$eval('#tIg', e => e.classList.contains('on')));
   await page.evaluate(() => window.__embCb('1', { tab: 'ig', url: 'https://www.instagram.com/accounts/login/', title: 'Connexion', loading: false, canBack: true, canForward: false })); await page.waitForTimeout(100);
-  ck('barre : adresse de la page active, précédent actif / suivant inactif', /instagram\.com\/accounts\/login/.test(await txt('#nvUrl')) && !(await page.$eval('#nvBack', e => e.disabled)) && (await page.$eval('#nvFwd', e => e.disabled)), await txt('#nvUrl'));
+  ck('barre : adresse de la page active, précédent actif / suivant inactif', /instagram\.com\/accounts\/login/.test(await page.$eval('#nvUrl', e => e.value)) && !(await page.$eval('#nvBack', e => e.disabled)) && (await page.$eval('#nvFwd', e => e.disabled)), await txt('#nvUrl'));
   await page.click('#nvBack'); await page.click('#nvReload'); await page.waitForTimeout(100);
   ck('boutons ◀ et ⟳ : commandes envoyées à l’onglet actif', JSON.stringify(calls.navs) === JSON.stringify([['ig', 'back', '1'], ['ig', 'reload', '1']]), JSON.stringify(calls.navs));
+  // ---- adresse modifiable + menu « données »
+  ck('adresse : champ modifiable (pas un simple texte)', await page.$eval('#nvUrl', e => e.tagName === 'INPUT' && !e.readOnly && !e.disabled));
+  await page.click('#nvUrl'); await page.fill('#nvUrl', 'exemple.com/page'); await page.evaluate(() => window.__embCb('1', { tab: 'ig', url: 'https://www.instagram.com/autre/', title: 'x', loading: false, canBack: true, canForward: false })); await page.waitForTimeout(100);
+  ck('adresse : pendant la saisie, l’arrivée d’un nouvel état de page n’efface PAS le texte tapé', (await page.$eval('#nvUrl', e => e.value)) === 'exemple.com/page');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(150);
+  ck('adresse : Entrée envoie l’adresse à l’onglet affiché', JSON.stringify(calls.gotos.slice(-1)[0]) === JSON.stringify(['ig', 'exemple.com/page', '1']), JSON.stringify(calls.gotos));
+  await page.fill('#nvUrl', 'javascript:alert(1)'); await page.keyboard.press('Enter'); await page.waitForTimeout(150);
+  ck('adresse : une adresse refusée affiche le message d’erreur', /http\(s\)/.test(await txt('#chromeMsg')), await txt('#chromeMsg'));
+  await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+  ck('adresse : Échap abandonne la saisie et remet l’adresse réelle', /instagram\.com\/autre/.test(await page.$eval('#nvUrl', e => e.value)) && (await vis('#embedBar')));
+  await page.fill('#nvUrl', 'pr.social/x'); await page.click('#nvGo'); await page.waitForTimeout(150);
+  ck('adresse : le bouton « → » fait pareil', JSON.stringify(calls.gotos.slice(-1)[0]) === JSON.stringify(['ig', 'pr.social/x', '1']), JSON.stringify(calls.gotos.slice(-1)));
+  await page.click('#bPanels'); await page.click('#bPanels'); await page.waitForTimeout(100);
+  const nL2 = calls.layouts.length;
+  await page.click('#nvData'); await page.waitForTimeout(250);
+  ck('menu données : s’ouvre avec 3 choix, et la vue native se range (le menu passe au-dessus)', (await vis('#nvMenu')) && (await page.$$('#nvMenu button[data-scope]')).length === 3 && calls.layouts.slice(nL2).some(l => l[1] === false), JSON.stringify(calls.layouts.slice(nL2).map(l => l[1])));
+  ck('menu données : indique le site de la page ouverte', /instagram\.com/.test(await txt('#nvSiteT')), await txt('#nvSiteT'));
+  await page.click('#nvMenu [data-scope=cache]'); await page.waitForTimeout(150);
+  ck('« Vider le cache » : appel direct (sans déconnexion) et menu refermé, vue native de retour', JSON.stringify(calls.clears.slice(-1)[0]) === JSON.stringify(['cache', 'ig', '1']) && !(await vis('#nvMenu')) && lastL()[1] === true, JSON.stringify([calls.clears, lastL()]));
+  let dlgs = []; page.on('dialog', async d => { dlgs.push(d.message()); await d.dismiss(); });
+  await page.click('#nvData'); await page.click('#nvMenu [data-scope=site]'); await page.waitForTimeout(150);
+  ck('« Effacer les données de cette page » : demande confirmation ; refus = rien n’est effacé', dlgs.length === 1 && /déconnecté/.test(dlgs[0]) && calls.clears.length === 1, JSON.stringify([dlgs, calls.clears]));
+  page.removeAllListeners('dialog'); page.on('dialog', async d => { dlgs.push(d.message()); await d.accept(); });
+  await page.click('#nvMenu [data-scope=all]'); await page.waitForTimeout(150);
+  ck('« Tout effacer » : après confirmation, l’effacement est demandé', dlgs.length === 2 && JSON.stringify(calls.clears.slice(-1)[0]) === JSON.stringify(['all', 'ig', '1']) && !(await vis('#nvMenu')), JSON.stringify([dlgs, calls.clears]));
+  await page.click('#nvData'); await page.keyboard.press('Escape'); await page.waitForTimeout(100);
+  ck('menu données : Échap le ferme', !(await vis('#nvMenu')));
+  await page.click('#nvData'); await page.mouse.click(700, 400); await page.waitForTimeout(100);
+  ck('menu données : un clic ailleurs le ferme', !(await vis('#nvMenu')));
+  page.removeAllListeners('dialog');
   await page.click('#tPr');
   await page.click('#bMax'); await page.waitForTimeout(400);
   ck('scène agrandie : la vue native suit (grande taille)', lastL()[1] === true && lastL()[0].width > 1100 && lastL()[0].height > 550, JSON.stringify(lastL()));

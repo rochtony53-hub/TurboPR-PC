@@ -284,6 +284,32 @@ const NARROW = { width: 900, height: 600 }, WIDE = { width: 1366, height: 768 };
     ck('aucune ligne de l’historique cliquée (aucun démarrage avant « Tâches »)', m.count('start') === 1, 'starts=' + m.count('start'));
     forbidden(m);
   } });
+  // ---- TurboAbonnés : cas relevés sur le vrai Windows (titres tronqués, fenêtre de détail sans titre, liste vide un instant après « page suivante », autres réseaux mélangés)
+  const MIX = { tasks: [
+    { id: 11, kind: 'follow', net: 'youtube', handle: 'y1', places: 90, reward: 0.0100 },
+    { id: 12, kind: 'like', net: 'x', handle: 'x1', places: 80, reward: 0.0090, post: 'px' },
+    { id: 13, kind: 'follow', net: 'tiktok', handle: 't1', places: 70, reward: 0.0080 },
+    { id: 14, kind: 'follow', net: 'instagram', handle: 'f1', places: 60, reward: 0.0022 },
+    { id: 15, kind: 'like', net: 'instagram', handle: 'l1', places: 50, reward: 0.0009, post: 'p1' }
+  ] };
+  const mixCheck = extra => ({ m, bot }) => {
+    ck('2 tâches Instagram faites malgré YouTube / X / TikTok devant', bot.stats.done === 2 && m.S.igFollowed.has('f1') && m.S.igLiked.has('p1'), 'faites=' + bot.stats.done + ' ' + bot.status + '\n' + bot.journal.slice(-16).join('\n'));
+    ck('YouTube / X / TikTok jamais pris', !starts(m).some(id => id >= 11 && id <= 13), 'starts=' + starts(m));
+    ck('jamais « Déconnexion »', m.count('LOGOUT-CLICKED') === 0);
+    if (extra) extra({ m, bot });
+    forbidden(m);
+  };
+  await scenario('TurboAbonnés : autres réseaux (YouTube, X, TikTok) mélangés à Instagram, 3 lignes par page → filtre « Instagram » / page suivante', { view: WIDE, cursor: false, mock: Object.assign({ turbo: true, nav: true, startView: 'tasks', pageSize: 3 }, MIX), bot: Object.assign({ maxTasks: 2 }, tbOpts), limit: 200000, check: mixCheck(({ bot }) => {
+    ck('journal : le filtre « Instagram » est appuyé', bot.journal.some(l => /filtre « Instagram »/.test(l)), bot.journal.slice(0, 14).join('\n'));
+  }) });
+  await scenario('TurboAbonnés : titres TRONQUÉS (« S’abonner sur Inst… ») + fenêtre de détail SANS titre', { view: WIDE, cursor: false, mock: Object.assign({ turbo: true, nav: true, startView: 'tasks', pageSize: 5, turboTrunc: true, turboNoTitle: true }, MIX), bot: Object.assign({ maxTasks: 2 }, tbOpts), limit: 200000, check: mixCheck(({ bot }) => {
+    ck('aucune tâche Instagram ignorée à tort (« réseau non géré (?) »)', !bot.journal.some(l => /réseau non géré \(\?\)/.test(l)), bot.journal.filter(l => /non géré|Ignorée/.test(l)).join('\n'));
+    ck('journal : la ligne cliquée est reprise quand la fenêtre n’a pas de titre', bot.journal.some(l => /je reprends la ligne cliquée/.test(l)), bot.journal.slice(0, 14).join('\n'));
+  }) });
+  await scenario('TurboAbonnés : la liste est VIDE un instant après « page suivante » → le bot attend (pas de retour à la page 1 en boucle)', { view: WIDE, cursor: false, mock: Object.assign({ turbo: true, nav: true, startView: 'tasks', pageSize: 3, pagerBlank: true }, MIX), bot: Object.assign({ maxTasks: 2 }, tbOpts), limit: 200000, check: mixCheck(({ m, bot }) => {
+    ck('aucun « Page … non reconnue » pendant le rechargement', !bot.journal.some(l => /non reconnue/.test(l)), bot.journal.filter(l => /non reconnue/.test(l)).join('\n'));
+    ck('aucun retour à la page 1 par le menu « Tâches » (liste parcourue d’un seul tenant)', m.count('nav-tasks') <= 2, 'nav-tasks=' + m.count('nav-tasks'));
+  }) });
   await scenario('TurboAbonnés : J’aime sur un REEL (cœur dans la colonne de droite, icône + compteur) + fenêtre « Pas maintenant »', { view: WIDE, cursor: false, mock: { turbo: true, nav: true, startView: 'tasks', igReel: true, igPopup: true, tasks: [TB.tasks[1]] }, bot: Object.assign({ maxTasks: 1 }, tbOpts), check({ m, bot }) {
     ck('J’aime fait sur le reel', bot.stats.done === 1 && m.S.igLiked.has('p1'), 'faites=' + bot.stats.done + '\n' + bot.journal.slice(-10).join('\n'));
     ck('fenêtre « Pas maintenant » fermée', bot.journal.some(l => /fenêtre fermée/.test(l)));
