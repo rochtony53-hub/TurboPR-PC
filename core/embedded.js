@@ -26,7 +26,7 @@ function fitZoom(w, h) {
   let z = Math.min(1, w / VIRT_W, h / VIRT_H);
   if (z > 0.97) return 1;
   z = Math.max(ZMIN, z);
-  return Math.round(z * 1000) / 1000;
+  return Math.floor(z * 1000 + 1e-9) / 1000; // arrondi vers le bas : la page voit toujours AU MOINS 1100×560
 }
 
 class EmbeddedManager extends EventEmitter {
@@ -50,7 +50,11 @@ class EmbeddedManager extends EventEmitter {
     if (this.isConnected()) return { reused: true };
     const E = this.o.electron || {}, win = this._win();
     if (!win) throw new Error('La fenêtre de TurboPR n’est pas disponible');
-    if (typeof E.WebContentsView !== 'function') throw new Error('Navigateur intégré indisponible : cette version d’Electron est trop ancienne');
+    // Electron 30+ : WebContentsView + win.contentView ; Electron 22 (Windows 7 / 8 / 8.1) : BrowserView + win.addBrowserView (meme webContents, meme debogueur)
+    const modern = typeof E.WebContentsView === 'function' && !!win.contentView && typeof win.contentView.addChildView === 'function';
+    const legacy = !modern && typeof E.BrowserView === 'function' && typeof win.addBrowserView === 'function';
+    if (!modern && !legacy) throw new Error('Navigateur intégré indisponible : cette version d’Electron est trop ancienne');
+    this.legacy = legacy;
     for (const k of ['pr', 'ig']) {
       if (this._wc(k)) continue;
       const part = this.o.parts[k];
@@ -62,9 +66,10 @@ class EmbeddedManager extends EventEmitter {
           if (ses.on) ses.on('will-download', (e, item) => { try { e.preventDefault(); if (item && item.cancel) item.cancel(); } catch (x) { /* ignore */ } });
         }
       } catch (e) { /* ignore */ }
-      const view = new E.WebContentsView({ webPreferences: { partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false } });
+      const wp = { webPreferences: { partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false } };
+      const view = modern ? new E.WebContentsView(wp) : new E.BrowserView(wp);
       this.views[k] = view; this.dbg[k] = false;
-      win.contentView.addChildView(view);
+      if (modern) win.contentView.addChildView(view); else win.addBrowserView(view);
       this._hook(k, view.webContents);
     }
     this.created = true;
@@ -80,7 +85,7 @@ class EmbeddedManager extends EventEmitter {
     const st = () => this._state(k);
     ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated'].forEach(ev => { try { wc.on(ev, st); } catch (e) { /* ignore */ } });
     // le zoom peut etre remis a 100 % par une navigation (autre origine) : on le reapplique
-    ['dom-ready', 'did-navigate', 'did-finish-load'].forEach(ev => { try { wc.on(ev, () => { this.zoomNow[k] = 0; this._zoom(k); }); } catch (e) { /* ignore */ } });
+    ['dom-ready', 'did-navigate', 'did-finish-load'].forEach(ev => { try { wc.on(ev, () => { this.zoomNow[k] = 0; this._zoom(k); if (this.legacy) this._rebound(k); }); } catch (e) { /* ignore */ } });
     // liens « nouvelle fenetre » (window.open / target=_blank) : refuses ; pendant une tache, l'adresse est donnee au robot, sinon elle s'ouvre dans la meme vue
     wc.setWindowOpenHandler(d => {
       const url = String((d && d.url) || '');
@@ -130,6 +135,12 @@ class EmbeddedManager extends EventEmitter {
     const z = fitZoom(this.rect.width, this.rect.height);
     if (this.zoomNow[k] === z) return;
     try { wc.setZoomFactor(z); this.zoomNow[k] = z; } catch (e) { /* ignore */ }
+  }
+  /** Electron 22 (BrowserView) : une page chargee juste apres la creation de la vue peut rester a 0×0 tant que setBounds n'est pas redit ; on le redit apres le chargement. */
+  _rebound(k) {
+    const v = this.views[k]; if (!v || !this.rect) return;
+    const on = this.shown && k === this.active, r = this.rect;
+    try { v.setBounds(on ? r : { x: OFF, y: r.y, width: r.width, height: r.height }); } catch (e) { /* ignore */ }
   }
   _apply() {
     const r = this.rect || { x: 0, y: 0, width: 800, height: 600 };
@@ -250,8 +261,13 @@ class EmbeddedManager extends EventEmitter {
     for (const k of ['pr', 'ig']) {
       const v = this.views[k]; this.views[k] = null; this.dbg[k] = false;
       if (!v) continue;
-      try { if (win) win.contentView.removeChildView(v); } catch (e) { /* ignore */ }
-      try { if (v.webContents && !v.webContents.isDestroyed()) { if (v.webContents.debugger.isAttached()) v.webContents.debugger.detach(); v.webContents.close(); } } catch (e) { /* ignore */ }
+      try { if (win) { if (!this.legacy && win.contentView && win.contentView.removeChildView) win.contentView.removeChildView(v); else if (win.removeBrowserView) win.removeBrowserView(v); } } catch (e) { /* ignore */ }
+      try {
+        if (v.webContents && !v.webContents.isDestroyed()) {
+          if (v.webContents.debugger.isAttached()) v.webContents.debugger.detach();
+          if (typeof v.webContents.close === 'function') v.webContents.close(); else if (typeof v.webContents.destroy === 'function') v.webContents.destroy();   // Electron 22 : pas de close() sur un BrowserView
+        }
+      } catch (e) { /* ignore */ }
     }
     this.created = false; this.newWins = [];
     if (this.o.priv) this._wipe();

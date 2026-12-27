@@ -1,8 +1,14 @@
-# TurboPR PC (version Windows) — 0.4.5
+# TurboPR PC (version Windows) — 0.5.0
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.5.0 — nouveautés** :
+> - **Deux versions** : **`TurboPR-PC-Setup-0.5.0.exe` / `Portable`** pour **Windows 10 et 11 (64 bits)** (Electron 33) et **`TurboPR-PC-Win7-Setup-0.5.0.exe` / `Win7-Portable`** pour **Windows 7, 8, 8.1 (32 bits, tourne aussi sous Windows 64 bits)** (Electron 22.3.27, le dernier compatible Windows 7). Même code, mêmes réglages, mêmes jetons. Sur GitHub Actions : artefact `prbot-pc-win` (10/11) et `prbot-pc-win7` (7/8).
+> - Le navigateur intégré choisit tout seul `WebContentsView` (Electron 33) ou `BrowserView` (Electron 22). Zoom de la petite case arrondi vers le bas (la page voit toujours au moins 1100×560).
+> - **Limites Windows 7** : Chromium 108 (ancien) ; Windows 7 doit avoir SP1 et ses mises à jour (certificats racine / TLS 1.2), sinon PR.SOCIAL ou Instagram peuvent refuser de se charger ; si on choisit « Chrome / Edge / Brave », Chrome et Edge s'arrêtent à la version 109 sous Windows 7. Vérifié ici seulement avec de vrais Electron 22 et 33 sous Linux et de faux sites ; **jamais essayé sur un vrai Windows 7**.
+> - Tests : `tests/real-electron/run.js` (robot complet dans un vrai Electron) et `tests/real-electron/smoke.js` (appli complète, 5 onglets, captures) : `xvfb-run -a <electron> --no-sandbox tests/real-electron/run.js`.
+>
 > **0.4.5 — nouveautés** :
 > - **PR.SOCIAL** : après « Vérifier », le site ouvre parfois la page **« Mes tâches »** (tâche « Payée », filtres Statut / « En vérification »). Avant, le robot croyait que la vérification durait encore et restait là (« Écran figé » toutes les minutes). Maintenant la page est reconnue, la tâche est **comptée**, le robot revient à **« Tâches »** et cherche la suivante. Si l'écran reste figé 2 fois de suite, il ouvre directement l'adresse du site.
 >

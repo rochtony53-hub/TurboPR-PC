@@ -4,7 +4,8 @@
 'use strict';
 const { OFF } = require('../core/embedded.js');
 
-function makeElectron(browser) {
+/** legacy = true : imite Electron 22 (Windows 7/8) : WebContentsView est une coquille vide, pas de win.contentView ; on utilise BrowserView + win.addBrowserView. */
+function makeElectron(browser, legacy) {
   const log = { views: [], perms: 0, parts: [], attached: 0, ses: {} };
   class FakeWC {
     constructor(pageP) {
@@ -45,9 +46,16 @@ function makeElectron(browser) {
     setBounds(b) { this.bounds = b; this._viewport(); }
   }
   const win = { children: [], isDestroyed: () => false, contentView: { addChildView(v) { win.children.push(v); }, removeChildView(v) { win.children = win.children.filter(x => x !== v); } } };
-  const session = { fromPartition: p => log.ses[p] || (log.ses[p] = { calls: [], cookieList: [], setPermissionRequestHandler(f) { log.perms++; this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p,
+  const makeSession = () => ({ fromPartition: p => log.ses[p] || (log.ses[p] = { calls: [], cookieList: [], setPermissionRequestHandler(f) { log.perms++; this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p,
     async clearCache() { this.calls.push(['cache']); }, async clearStorageData(o) { this.calls.push(['storage', o ? o.origin || '?' : 'all']); },
-    cookies: { get: async () => log.ses[p].cookieList, remove: async (u, n) => { log.ses[p].calls.push(['cookie', u, n]); } } }) };
+    cookies: { get: async () => log.ses[p].cookieList, remove: async (u, n) => { log.ses[p].calls.push(['cookie', u, n]); } } }) });
+  const session = makeSession();
+  if (legacy) {
+    class BrowserView extends WebContentsView {}
+    class WebContentsViewStub {}                      // Electron 22 : la classe existe mais ne fonctionne pas
+    const lwin = { children: [], isDestroyed: () => false, addBrowserView(v) { lwin.children.push(v); }, removeBrowserView(v) { lwin.children = lwin.children.filter(x => x !== v); } };
+    return { E: { WebContentsView: WebContentsViewStub, BrowserView, session }, win: lwin, log };
+  }
   return { E: { WebContentsView, session }, win, log };
 }
 

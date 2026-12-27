@@ -4,7 +4,7 @@
  *  Dans les deux cas le « cerveau » (core/bot.js) est identique et passe par les memes canaux IPC « chrome:* ».
  *  - Jeton (identique a l'APK), liens WhatsApp / Telegram construits ICI a partir de constantes (jamais depuis la fenetre). */
 'use strict';
-const { app, BrowserWindow, ipcMain, clipboard, session, shell, Notification, WebContentsView } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, session, shell, Notification, WebContentsView, BrowserView } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { ChromeManager } = require('./core/cdp.js');
@@ -86,7 +86,7 @@ function manager(c) {
     mgrKeys[id] = key;
     const log = m => toRenderer('chrome:log', id, m), gate = () => lic.gateMessage();
     if (emb) {
-      mgr = new EmbeddedManager({ electron: { WebContentsView, session }, getWindow: () => win, prUrl: siteUrl(cfg.site), igUrl: IG_URL, parts: partsOf(id, cfg.priv), priv: cfg.priv,
+      mgr = new EmbeddedManager({ electron: { WebContentsView, BrowserView, session }, getWindow: () => win, prUrl: siteUrl(cfg.site), igUrl: IG_URL, parts: partsOf(id, cfg.priv), priv: cfg.priv,
         log, gate, version: process.versions.chrome || '' });
       mgr.on('state', s => toRenderer('embed:state', id, s));
       const pl = pendingLayouts[id]; if (pl) mgr.layout(pl.rect, pl.show);

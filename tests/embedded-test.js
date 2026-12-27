@@ -52,7 +52,7 @@ const { makeElectron } = require('./fake-electron.js');
     ck('scène 900×600 < 1100×560 : zoom 0,818 → la page voit une fenêtre virtuelle de 1100×733 (mise en page LARGE)', dims.result.value === '1100x733' && vi.webContents.zoom === 0.818, dims.result.value + ' zoom=' + vi.webContents.zoom);
     // plusieurs tailles : site entier visible (≥ 1100×560) ; grande scène = zoom 1 (rien ne change) ; case de grille minuscule = zoom réduit mais plancher 0,3
     const FZ = require('../core/embedded.js').fitZoom;
-    ck('fitZoom : 1366×700 → 1 ; 1100×560 → 1 ; 1250×430 → 0,768 ; 650×255 → 0,455 ; 120×80 → plancher 0,3', FZ(1366, 700) === 1 && FZ(1100, 560) === 1 && FZ(1250, 430) === 0.768 && FZ(650, 255) === 0.455 && FZ(120, 80) === 0.3, [FZ(1250, 430), FZ(650, 255), FZ(120, 80)].join());
+    ck('fitZoom : 1366×700 → 1 ; 1100×560 → 1 ; 1250×430 → 0,767 ; 650×255 → 0,455 ; 120×80 → plancher 0,3', FZ(1366, 700) === 1 && FZ(1100, 560) === 1 && FZ(1250, 430) === 0.767 && FZ(650, 255) === 0.455 && FZ(120, 80) === 0.3, [FZ(1250, 430), FZ(650, 255), FZ(120, 80)].join());
     mgr.layout({ x: 400, y: 100, width: 640, height: 250 }, true); await wait(300);
     const dsm = await mgr.send('ig', 'Runtime.evaluate', { expression: 'innerWidth+"x"+innerHeight', returnByValue: true });
     const [dw, dh] = dsm.result.value.split('x').map(Number);
@@ -153,6 +153,28 @@ const { makeElectron } = require('./fake-electron.js');
     ck('aucune vue en trop à la fin', win.children.length === 2, 'vues=' + win.children.length);
     check(m, bot);
     await mgr.quitBrowser(); m.close();
+  }
+
+  // ===== 3. Electron 22 (Windows 7/8) : BrowserView + win.addBrowserView (pas de WebContentsView ni de win.contentView) =====
+  {
+    const m = await startMocks({}); const { E, win, log } = makeElectron(browser, true);
+    const mgr = new EmbeddedManager({ electron: E, getWindow: () => win, prUrl: m.prUrl, igUrl: m.igUrl, version: '22.3.27' });
+    await mgr.launch();
+    ck('Electron 22 : mode BrowserView détecté, 2 vues ajoutées à la fenêtre', mgr.legacy === true && win.children.length === 2 && log.views.length === 2);
+    await Promise.all(log.views.map(v => v.ready)); await wait(500); await mgr.attach();
+    mgr.layout({ x: 400, y: 100, width: 1100, height: 650 }, true); await wait(300);
+    ck('Electron 22 : vue active à l’écran, l’autre hors écran', log.views[0].bounds.x === 400 && log.views[1].bounds.x >= OFF);
+    const a = new ChromeAdapter(mgr, { scale: 10, cursor: true, rnd: () => 0.5, ui: { show: t => {} } });
+    const bot = new Bot(a, { prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, speed: 1, rnd: () => 0.5, maxTasks: 3 });
+    const guard = setTimeout(() => bot.stop('délai du test dépassé'), 120000);
+    await bot.run(); clearTimeout(guard);
+    console.log('\n■ Navigateur intégré (Electron 22 / BrowserView) → faites=' + bot.stats.done + ' erreurs=' + bot.stats.errors);
+    ck('Electron 22 : 3 tâches faites sans erreur', bot.stats.done === 3 && bot.stats.errors === 0, 'faites=' + bot.stats.done + ' erreurs=' + bot.stats.errors);
+    await mgr.quitBrowser();
+    ck('Electron 22 : fermeture = vues retirées de la fenêtre', win.children.length === 0, 'vues=' + win.children.length);
+    m.close();
+    let err = null; try { await new EmbeddedManager({ electron: { WebContentsView: class {} }, getWindow: () => ({}), prUrl: m.prUrl, igUrl: m.igUrl }).launch(); } catch (e) { err = e.message; }
+    ck('ni WebContentsView ni BrowserView utilisable : erreur claire', !!err, String(err));
   }
 
   await browser.close();
