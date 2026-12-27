@@ -230,6 +230,12 @@ const NARROW = { width: 900, height: 600 }, WIDE = { width: 1366, height: 768 };
       navForbidden(m); forbidden(m);
     } });
   }
+  await scenario('PR.SOCIAL : après « Vérifier », le site ouvre « Mes tâches » (Payée, filtre « En vérification ») → tâche comptée, retour à « Tâches », la tâche suivante est faite', { view: WIDE, cursor: false, mock: { nav: true, startView: 'tasks', verifyHist: true }, bot: { maxTasks: 2 }, limit: 150000, check({ m, bot }) {
+    ck('2 tâches faites', bot.stats.done === 2, 'faites=' + bot.stats.done + ' ' + bot.status + '\n' + bot.journal.slice(-12).join('\n'));
+    ck('jamais « Écran figé »', !bot.journal.some(l => /Écran figé/.test(l)), bot.journal.filter(l => /figé/.test(l)).join('|'));
+    ck('retour à « Tâches » appuyé', m.count('nav-tasks') >= 1, 'nav-tasks=' + m.count('nav-tasks'));
+    navForbidden(m); forbidden(m);
+  } });
   await scenario('Menu « Tâches » déjà orange : aucun clic inutile sur le menu', { view: WIDE, cursor: false, mock: { nav: true, startView: 'tasks' }, bot: { maxTasks: 1 }, check({ m, bot }) {
     ck('1 tâche faite, jamais « pas orange »', bot.stats.done === 1 && !bot.journal.some(l => /pas orange/.test(l)), bot.journal.filter(l => /pas orange/.test(l)).join('|'));
     ck('aucune navigation de menu inutile', m.count('nav-tasks') === 0, 'nav-tasks=' + m.count('nav-tasks'));

@@ -45,7 +45,7 @@
     A.endOfList = on.some(function (i) { return R.isEndOfList(i.n); });
     A.haveTaken = on.some(function (i) { return R.isHaveTaken(i.n); });
     A.otherRunning = on.some(function (i) { return R.isOtherRunning(i.n); });
-    A.inVerification = on.some(function (i) { return i.n.startsWith('en vérification') || i.n.startsWith('en verification') || i.n.startsWith('vérification en cours'); });
+    A.inVerification = on.some(function (i) { return (i.n !== 'en vérification' && i.n !== 'en verification' && (i.n.startsWith('en vérification') || i.n.startsWith('en verification'))) || i.n.startsWith('vérification en cours'); });   // « En vérification » seul = filtre de « Mes tâches », pas un etat
     A.login = /\/(login|signin|connexion)/.test(s.url) || on.filter(function (i) { return R.isLoginMarker(i.n); }).length >= 2;
     A.startWait = !!A.start && (A.start.n.indexOf(' dans ') >= 0);
     A.verifyWait = !!A.verify && (A.verify.dis || A.verify.n.indexOf(' dans ') >= 0);
@@ -380,7 +380,9 @@
     // surveillance : ecran identique trop longtemps (hors attentes voulues)
     var sig = s.items.filter(function (i) { return i.on; }).map(function (i) { return i.t; }).join('|').slice(0, 600);
     this.sigSame = sig === this.lastSig ? this.sigSame + 1 : 0; this.lastSig = sig;
-    if (this.sigSame > 90) { this.sigSame = 0; this.log('Écran figé : rechargement de ' + this.site()); await this.a.reload('pr'); this.task = this.task && this.task.started ? this.task : null; return 2000; }
+    if (this.sigSame > 90) { this.sigSame = 0; this.frozenN = now - (this.frozenAt || 0) < 600000 ? (this.frozenN || 0) + 1 : 1; this.frozenAt = now;
+      if (this.frozenN >= 2) { this.log('Écran figé (' + this.frozenN + ' fois) : ouverture directe de ' + this.site()); this.nav = null; await this.a.goto('pr', this.o.prUrl); this.task = this.task && this.task.started ? this.task : null; return 2500; }
+      this.log('Écran figé : rechargement de ' + this.site()); await this.a.reload('pr'); this.task = this.task && this.task.started ? this.task : null; return 2000; }
 
     if (A.tooFast) { this.setStatus(this.site() + ' : « un peu trop vite », j’attends…'); return 7000; }
 
@@ -442,8 +444,13 @@
 
     // verification en attente : le bouton a disparu mais la tache n'est pas encore comptee
     if (this.task && this.task.verifyClicked && !this.task.counted && !A.start) {
-      if (A.inVerification || now - this.task.lastVerifyAt < 25000) { this.setStatus('Vérification en cours, j’attends…'); return 1500; }
-      this.task.counted = true; this.stats.done++; this.afterDone(this.task); this.log('✔ Tâche envoyée (sans bouton « suivante », ' + this.stats.done + ')'); this.task = null;
+      if (A.history) {                                               // le site a ouvert « Mes tâches » apres « Vérifier » (tâche payée / en vérification) : c'est fait
+        this.task.counted = true; this.stats.done++; this.afterDone(this.task);
+        this.log('✔ Tâche vérifiée (le site affiche « Mes tâches », ' + this.stats.done + ')' + (this.task.handle ? ' @' + this.task.handle : '')); this.task = null; this.ig = null;
+      } else {
+        if (A.inVerification || now - this.task.lastVerifyAt < 25000) { this.setStatus('Vérification en cours, j’attends…'); return 1500; }
+        this.task.counted = true; this.stats.done++; this.afterDone(this.task); this.log('✔ Tâche envoyée (sans bouton « suivante », ' + this.stats.done + ')'); this.task = null;
+      }
     }
     if (!this.task && !A.openOther && !A.cont) { var gw1 = this.gapWait(now); if (gw1) return gw1; }
 

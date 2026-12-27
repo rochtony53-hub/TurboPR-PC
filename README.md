@@ -1,8 +1,11 @@
-# TurboPR PC (version Windows) — 0.4.4
+# TurboPR PC (version Windows) — 0.4.5
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.4.5 — nouveautés** :
+> - **PR.SOCIAL** : après « Vérifier », le site ouvre parfois la page **« Mes tâches »** (tâche « Payée », filtres Statut / « En vérification »). Avant, le robot croyait que la vérification durait encore et restait là (« Écran figé » toutes les minutes). Maintenant la page est reconnue, la tâche est **comptée**, le robot revient à **« Tâches »** et cherche la suivante. Si l'écran reste figé 2 fois de suite, il ouvre directement l'adresse du site.
+>
 > **0.4.4 — nouveautés** :
 > - **TurboAbonnés** : quand la page « Tâches » s'ouvre avec la liste **sous le pli** (grand en-tête : « aujourd'hui », « ouvertes », « Tous les réseaux · N tâches », puces TikTok / Instagram…), le robot **reconnaît la page** et **fait défiler** vers le bas (puis flèche « page suivante », puis attente et actualisation) au lieu d'appuyer le menu « Tâches » en boucle.
 > - « Commencer » / « Vérifier » / lien : si la zone qui contient le bouton ne bouge plus, le robot essaie les **autres zones défilables** (la page entière d'abord).

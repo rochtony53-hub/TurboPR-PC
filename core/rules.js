@@ -65,7 +65,10 @@
   function isEndOfList(t) { return t.startsWith('fin de la liste'); }
   function isHistoryMarker(t) {
     return t === 'approuvées' || t === 'refusées' || t.startsWith('gagné :') || t.startsWith('gagné:') || t === '7 derniers jours' ||
-      t === '30 derniers jours' || t === 'payée' || t === 'rejetée' || t === 'toutes les tâches' || t === 'depuis le début';
+      t === '30 derniers jours' || t === 'payée' || t === 'rejetée' || t === 'toutes les tâches' || t === 'depuis le début' ||
+      // page « Mes tâches » de PR.SOCIAL (filtres « Statut » : Toutes / En cours / En vérification / Rejetée / Payée ; fenêtre d'une tâche payée)
+      t === 'statut' || t === 'filtres' || t === 'en vérification' || t === 'en verification' || t.startsWith('réseau · gagné') || t.startsWith('reseau · gagne') ||
+      t === 'trouver des tâches similaires' || t === 'confirmation automatique';
   }
   function isTasksTab(t) { return /^t[aâ]ches(\s+\d+\+?)?$/.test(t); }
   /** « Gagner » = simple TITRE de section du menu lateral (pas un bouton) : le bouton est « Tâches » juste en dessous. Le robot n'utilise JAMAIS l'entree du haut « Travailler / TÂCHE ». */
