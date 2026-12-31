@@ -49,14 +49,14 @@ const { makeElectron } = require('./fake-electron.js');
     mgr.layout({ x: 400, y: 100, width: 900, height: 600 }, true);
     await wait(300);
     const dims = await mgr.send('ig', 'Runtime.evaluate', { expression: 'innerWidth+"x"+innerHeight', returnByValue: true });
-    ck('scène 900×600 < 1100×560 : zoom 0,818 → la page voit une fenêtre virtuelle de 1100×733 (mise en page LARGE)', dims.result.value === '1100x733' && vi.webContents.zoom === 0.818, dims.result.value + ' zoom=' + vi.webContents.zoom);
+    ck('scène 900×600 < 1366×800 : zoom 0,658 → la page voit une fenêtre virtuelle de 1368×912 (mise en page LARGE)', dims.result.value === '1368x912' && vi.webContents.zoom === 0.658, dims.result.value + ' zoom=' + vi.webContents.zoom);
     // plusieurs tailles : site entier visible (≥ 1100×560) ; grande scène = zoom 1 (rien ne change) ; case de grille minuscule = zoom réduit mais plancher 0,3
     const FZ = require('../core/embedded.js').fitZoom;
-    ck('fitZoom : 1366×700 → 1 ; 1100×560 → 1 ; 1250×430 → 0,767 ; 650×255 → 0,455 ; 120×80 → plancher 0,3', FZ(1366, 700) === 1 && FZ(1100, 560) === 1 && FZ(1250, 430) === 0.767 && FZ(650, 255) === 0.455 && FZ(120, 80) === 0.3, [FZ(1250, 430), FZ(650, 255), FZ(120, 80)].join());
+    ck('fitZoom : 1366×800 → 1 ; 1366×700 → 0,875 ; 1250×430 → 0,537 ; 650×255 → 0,318 ; 120×80 → plancher 0,3', FZ(1366, 800) === 1 && FZ(1366, 700) === 0.875 && FZ(1250, 430) === 0.537 && FZ(650, 255) === 0.318 && FZ(120, 80) === 0.3, [FZ(1250, 430), FZ(650, 255), FZ(120, 80)].join());
     mgr.layout({ x: 400, y: 100, width: 640, height: 250 }, true); await wait(300);
     const dsm = await mgr.send('ig', 'Runtime.evaluate', { expression: 'innerWidth+"x"+innerHeight', returnByValue: true });
     const [dw, dh] = dsm.result.value.split('x').map(Number);
-    ck('petite case 640×250 : la page voit au moins 1100×560 (site entier : menu, liste, panneau)', dw >= 1100 && dh >= 560, dsm.result.value + ' zoom=' + vi.webContents.zoom);
+    ck('petite case 640×250 : la page voit au moins 1366×800 (site entier : menu, liste, panneau)', dw >= 1366 && dh >= 800, dsm.result.value + ' zoom=' + vi.webContents.zoom);
     ck('… les deux vues (PR.SOCIAL et Instagram) ont le même zoom', vi.webContents.zoom === vp.webContents.zoom && vi.webContents.zoom < 1);
     const nz = vi.webContents.zooms.length; mgr.layout({ x: 400, y: 100, width: 640, height: 250 }, true);
     ck('même taille : le zoom n’est pas réappliqué (pas de clignotement)', vi.webContents.zooms.length === nz);

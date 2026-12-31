@@ -17,6 +17,7 @@ const path = require('path');
 const fs = require('fs');
 const cp = require('child_process');
 const { EventEmitter } = require('events');
+const DS = require('./datasaver.js');
 
 // ------------------------------------------------------------------ WebSocket client minimal (RFC 6455)
 class WS extends EventEmitter {
@@ -160,7 +161,7 @@ class ChromeManager extends EventEmitter {
   /** opt : { port, profileDir, exe, prUrl, igUrl, prMatch, igMatch, log, extraArgs, spawn, gate, singleUrl } ; gate() renvoie un message d'erreur si la licence n'est pas active */
   constructor(opt) {
     super();
-    this.o = Object.assign({ port: 9223, prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', prMatch: 'pr.social', igMatch: 'instagram.com', extraArgs: [], log: () => {}, spawn: cp.spawn, gate: null, singleUrl: false }, opt || {});
+    this.o = Object.assign({ port: 9223, prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', prMatch: 'pr.social', igMatch: ['instagram.com', 'tiktok.com'], extraArgs: [], log: () => {}, spawn: cp.spawn, gate: null, singleUrl: false }, opt || {});
     this.client = null; this.tabs = { pr: null, ig: null }; this.capture = false; this.newWins = []; this.known = new Map(); this.gone = new Set(); this.proc = null; this.lastError = '';
   }
   log(m) { try { this.o.log(m); } catch (e) { /* ignore */ } }
@@ -248,6 +249,19 @@ class ChromeManager extends EventEmitter {
   }
 
   setCapture(on) { this.capture = !!on; if (!on) this.newWins = []; }
+  /** Economiseur de donnees : motifs d'adresses coupes (Network.setBlockedURLs) sur l'onglet Instagram (images + videos) et celui du site de taches (videos). Jamais bloquant pour le robot. */
+  async setSaver(on) {
+    this.saver = !!on;
+    if (!this.isConnected()) return;
+    for (const k of ['ig', 'pr']) {
+      try {
+        const t = await this._tab(k);
+        await this.client.send('Network.enable', {}, t.sessionId, 4000);
+        await this.client.send('Network.setBlockedURLs', { urls: on ? DS.blockedPatterns(k === 'ig') : [] }, t.sessionId, 4000);
+      } catch (e) { this.log('Économiseur de données : ' + k + ' non appliqué (' + e.message + ')'); }
+    }
+    if (on) this.log('Économiseur de données : images Instagram et vidéos coupées');
+  }
 
   /** Adresses des nouveaux onglets ouverts par PR.SOCIAL (window.open / lien target=_blank) ; ces onglets sont refermes. */
   async takeNewWindows() {

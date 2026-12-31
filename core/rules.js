@@ -245,8 +245,83 @@
     return e.seg[0] === c.seg[0];
   }
 
+  // ---- TikTok (v0.5.2) : abonnement (Suivre) et J'aime, lus comme sur Instagram ----
+  /** Reseau d'une adresse : 'instagram', 'tiktok' ou ''. */
+  function netOfUrl(u) {
+    var m = /^(?:https?:\/\/)?([^\/?#:]+)/i.exec(String(u || '').trim());
+    var h = m ? m[1].toLowerCase() : '';
+    if (h === 'instagram.com' || /\.instagram\.com$/.test(h)) return 'instagram';
+    if (h === 'tiktok.com' || /\.tiktok\.com$/.test(h)) return 'tiktok';
+    return '';
+  }
+  /** Bouton « Suivre » de TikTok (jamais « Suivis » = onglet du menu, ni « Abonnements »). */
+  function isTtFollow(t) { return t === 'suivre' || t === 'follow' || t === "s'abonner" || t === 'subscribe'; }
+  /** Deja suivi : « Abonné(e) », « Amis », « Following », « Friends », « Demandé » (compte prive). */
+  function isTtFollowed(t) { return /^(abonn[ée]e?|abonn[ée]\(e\)|following|friends|amis|ami\(e\)|suivi(e)?|requested|demand[ée]e?|demande envoy[ée]e)$/.test(t) || t === 'abonné(e)'; }
+  /** Coeur de la VIDEO (pas celui d'un commentaire, pas « J'aime » du compteur du profil). */
+  function isTtLike(t) {
+    if (!t || t.length > 70) return false;
+    if (/commentaire|comment|partag|share|enregistr|favori|save|bookmark|annuler|unlike|retirer|supprim/.test(t)) return false;
+    return /^(aimer|j'aime|like)(\s+(la|cette|this|the)?\s*(vid[ée]o|publication|post|photo|video))/.test(t) || /^(aimer|j'aime|like)$/.test(t) || /^(aimer|like) (la |cette )?vid[ée]o\b/.test(t);
+  }
+  function isTtLiked(t) { return /(annuler|retirer|supprimer).{0,12}(j'aime|like)|unlike|vid[ée]o aim[ée]e|liked|n'aime plus/.test(t); }
+  function isTtLoginModal(t) {
+    return t.startsWith('connectez-vous à tiktok') || t.startsWith('connectez-vous a tiktok') || t.startsWith('se connecter à tiktok') || t.startsWith('log in to tiktok') ||
+      t.startsWith('inscrivez-vous sur tiktok') || t.startsWith('sign up for tiktok') || t.startsWith('connexion à tiktok') || t.startsWith('continuer avec ') || t.startsWith('continue with ') ||
+      t.startsWith('utiliser le téléphone') || t.startsWith("utiliser le numéro") || t.startsWith('use phone / email') || t.startsWith('use phone or email');
+  }
+  /** Bouton « Se connecter » du menu (visible seulement quand on n'est PAS connecte). */
+  function isTtLoginBtn(t) { return t === 'se connecter' || t === 'log in' || t === 'connexion'; }
+  function isTtCaptcha(t) {
+    return /faites glisser|drag the slider|slide to complete|v[ée]rifiez pour continuer|verify to continue|r[ée]solvez le puzzle|solve the puzzle|s[ée]lectionnez 2 objets|select 2 objects|cliquez sur les 2|vérification de sécurité/.test(t) && t.length <= 160;
+  }
+  function isTtUnavailable(t) {
+    return t.includes('impossible de trouver ce compte') || t.includes("couldn't find this account") || t.includes("cette vidéo n'est pas disponible") || t.includes('video currently unavailable') ||
+      t.includes('vidéo actuellement indisponible') || t.includes('video unavailable') || t.includes('vidéo indisponible') || t.includes('cette vidéo a été supprimée') || t.includes('video removed') ||
+      t.includes("this video isn't available") || t.includes('compte suspendu') || t.includes('this account was banned') || t.includes('ce compte a été banni') || t.includes('cette page est introuvable') || t.includes("couldn't find this page");
+  }
+  function isTtCookieDecline(t) { return t === 'refuser tout' || t === 'tout refuser' || t === 'decline all' || t === 'decline optional cookies' || t === 'refuser les cookies facultatifs' || t === 'refuser les cookies non essentiels'; }
+  function isTtDismiss(t) { return t === 'pas maintenant' || t === 'not now' || t === 'plus tard' || t === 'maybe later' || t === 'non merci' || t === 'no thanks' || t === 'ignorer' || t === 'skip'; }
+  /** La page TikTok affichee est-elle bien la cible du lien (/@pseudo ou /@pseudo/video/ID) ? Lien court (vm.tiktok.com…) : on accepte la page d'arrivee. */
+  function ttSameTarget(expected, current) {
+    function parse(u) {
+      var m = /^https?:\/\/([^\/?#]+)(\/[^?#]*)?/i.exec(String(u || ''));
+      var host = m ? m[1].toLowerCase() : '', path = (m && m[2]) || '/';
+      try { path = decodeURIComponent(path); } catch (e) { /* ignore */ }
+      path = path.toLowerCase();
+      var user = (/\/@([^\/]+)/.exec(path) || [])[1] || '', id = (/\/(?:video|photo)\/(\d+)/.exec(path) || [])[1] || '';
+      return { host: host, user: user, id: id, short: /^(vm|vt|t|m)\.tiktok\.com$/.test(host) || /^\/t\//.test(path) };
+    }
+    var e = parse(expected), c = parse(current);
+    if (e.short || (!e.user && !e.id)) return true;
+    if (e.id) return e.id === c.id;
+    return e.user === c.user;
+  }
+
+  // ---- limite de taches PAR HEURE (fenetre glissante de 60 min) ----
+  var HOUR_MS = 3600000;
+  function hourCount(stamps, now) {
+    var n = 0, a = stamps || [];
+    for (var i = 0; i < a.length; i++) if (a[i] > now - HOUR_MS && a[i] <= now + 60000) n++;
+    return n;
+  }
+  /** 0 = pas d'attente ; sinon ms avant qu'une place se libere dans la fenetre de 60 min (cap <= 0 : illimite). */
+  function hourWaitMs(stamps, cap, now) {
+    if (!(cap > 0) || !stamps) return 0;
+    var v = [];
+    for (var i = 0; i < stamps.length; i++) if (stamps[i] > now - HOUR_MS && stamps[i] <= now + 60000) v.push(stamps[i]);
+    if (v.length < cap) return 0;
+    v.sort(function (x, y) { return x - y; });
+    return Math.max(1, v[v.length - cap] + HOUR_MS - now);
+  }
+  function clockText(ms) {
+    var sec = Math.ceil(ms / 1000);
+    return sec >= 60 ? Math.floor(sec / 60) + ' min ' + (sec % 60 < 10 ? '0' : '') + (sec % 60) + ' s' : sec + ' s';
+  }
+
   return {
-    igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
+    netOfUrl, isTtFollow, isTtFollowed, isTtLike, isTtLiked, isTtLoginModal, isTtLoginBtn, isTtCaptcha, isTtUnavailable, isTtCookieDecline, isTtDismiss, ttSameTarget,
+    HOUR_MS, hourCount, hourWaitMs, clockText, igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
     isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
     isHistoryMarker, isTasksTab, isGagnerNav, isMesTachesNav, isWorkTop, historyScore, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker, turboListMark,
     isIgDismiss, isFollowAnyway, isKnowSheet, isRestricted, isOwnAccountLabel, isShowOther, isRowTail, isFollowBtn, isSubscribeWord, isFollowedText, isLikeBtn, isLikedIg, isLoginMarker, isActionBlocked, isUnavailable, isIgSubPage

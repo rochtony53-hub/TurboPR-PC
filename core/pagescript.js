@@ -9,7 +9,7 @@
   'use strict';
 
   function install() {
-    if (window.__prbot && window.__prbot.v === 7) return 'ok';
+    if (window.__prbot && window.__prbot.v === 8) return 'ok';
     var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, HEAD: 1, META: 1, LINK: 1, TITLE: 1, TEMPLATE: 1, BR: 1, HR: 1, PATH: 1, CIRCLE: 1, RECT: 1, LINE: 1,
       POLYLINE: 1, POLYGON: 1, G: 1, DEFS: 1, USE: 1, CLIPPATH: 1, ELLIPSE: 1, MASK: 1, IMG: 0 };
     var ROLES = { button: 1, link: 1, tab: 1, menuitem: 1, checkbox: 1, option: 1, switch: 1, radio: 1 };
@@ -155,6 +155,8 @@
         if (flags.href) item.href = flags.href;
         if (flags.al) item.al = 1;
         if (flags.ic) item.ic = 1;
+        if (flags.e) item.e = flags.e;                                   // data-e2e (TikTok : follow-button, like-icon...)
+        if (flags.pr) item.pr = flags.pr;                                // aria-pressed (« true » / « false »)
         if (flags.clk && on && t.length <= 24 && (r.left < vw * 0.3 || r.top > vh * 0.78)) { try { if (activeOf(el)) item.act = 1; } catch (e) { /* ignore */ } }
         items.push(item);
       }
@@ -197,7 +199,11 @@
           var full = squash(el.innerText || el.textContent || '') || aria || squash(el.getAttribute('title') || '') || squash(el.value || '');
           if (full) {
             full = full.slice(0, 200);
-            emit(el, full, rect, { clk: true, dis: dis, href: href });
+            var e2e = el.getAttribute('data-e2e') || '', apr = el.getAttribute('aria-pressed') || '';
+            if (!e2e && el.querySelector) { var qe = el.querySelector('[data-e2e]'); if (qe) e2e = qe.getAttribute('data-e2e') || ''; }
+            emit(el, full, rect, { clk: true, dis: dis, href: href, e: e2e, pr: apr });
+            // bouton dont le texte n'est qu'un COMPTEUR (« 394 ») mais qui porte une etiquette (« Aimer la video ») : TikTok. L'etiquette est lue elle aussi.
+            if ((e2e || apr) && aria && aria.toLowerCase() !== full.toLowerCase() && /^[\d.,\s]+[kKmM]?$/.test(full)) emit(el, aria.slice(0, 120), rect, { clk: true, al: true, dis: dis, e: e2e, pr: apr });
             if (full.length <= 40) shortClk.add(el);
             // bouton « icone + compteur » (coeur d'un reel : « 1,2 k » sous l'icone) : l'etiquette de l'icone (J'aime / Commenter...) reste visible pour le robot
             if (el.querySelector) {
@@ -301,7 +307,7 @@
     }
     function cursorHide() { try { if (cursorEl) { cursorEl.style.opacity = '0'; } curPos = null; } catch (e) { /* ignore */ } return true; }
 
-    window.__prbot = { v: 7, snap: snap, scrollBy: scrollBy, scrollInfo: scrollInfo, clickSynth: clickSynth, cursorMove: cursorMove, cursorClick: cursorClick, cursorHide: cursorHide };
+    window.__prbot = { v: 8, snap: snap, scrollBy: scrollBy, scrollInfo: scrollInfo, clickSynth: clickSynth, cursorMove: cursorMove, cursorClick: cursorClick, cursorHide: cursorHide };
     return 'ok';
   }
 

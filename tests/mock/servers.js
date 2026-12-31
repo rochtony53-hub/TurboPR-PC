@@ -5,7 +5,7 @@ const http = require('http');
 const { turboPage } = require('./turbo.js');
 
 function startMocks(opt) {
-  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0, knowSheet: false, restricted: [], turboTrunc: false, turboNoTitle: false, pagerBlank: false, turboTall: false, verifyHist: false }, opt || {});
+  opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0, knowSheet: false, restricted: [], turboTrunc: false, turboNoTitle: false, pagerBlank: false, turboTall: false, verifyHist: false, ttLogin: false, ttNoState: false, ttCookie: false, ttVideoDelay: 0, startCloses: false, bannerDelay: 0, ghostBanner: false }, opt || {});
   const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf, limitSeen: 0 };
   const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
   const defaults = [
@@ -20,11 +20,12 @@ function startMocks(opt) {
   ];
   S.tasks = (opt.tasks || defaults).map(t => Object.assign({ status: 'open' }, t));
   if (opt.preRunning) { const t = S.tasks.find(x => x.id === opt.preRunning); if (t) { t.status = 'running'; t.startedAt = Date.now() - 480000; } }
-  let igPort = 0, prPort = 0;
+  let igPort = 0, prPort = 0, ttPort = 0;
+  S.ttLoggedIn = !opt.ttLogin;
 
   const json = (res, o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   const body = req => new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => { try { r(JSON.parse(b || '{}')); } catch (e) { r({}); } }); });
-  const igUrlOf = t => t.kind === 'like' ? `http://127.0.0.1:${igPort}/${opt.igReel ? 'reel' : 'p'}/${t.post}?h=${t.handle}` : `http://127.0.0.1:${igPort}/${t.handle}`;
+  const igUrlOf = t => t.net === 'tiktok' ? (t.kind === 'like' ? `http://127.0.0.1:${ttPort}/@${t.handle}/video/${t.post}` : `http://127.0.0.1:${ttPort}/@${t.handle}`) : t.kind === 'like' ? `http://127.0.0.1:${igPort}/${opt.igReel ? 'reel' : 'p'}/${t.post}?h=${t.handle}` : `http://127.0.0.1:${igPort}/${t.handle}`;
 
   // --------------------------------------------------------------- PR.SOCIAL
   const prPage = () => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PR.SOCIAL — Tâches</title>
@@ -91,7 +92,7 @@ function startMocks(opt) {
 <div id="confirmHost"></div>
 ${opt.nav ? '<div class="bottombar"><div class="bi" id="b-tasks">Tâches</div><div class="bi" id="b-mine">Mes tâches<small>premium</small></div></div>' : ''}
 <script>
-let page=1,data={items:[],total:0,running:null},sel=null,sheet=false,view={},norole=${opt.norole ? 'true' : 'false'};
+let page=1,data={items:[],total:0,running:null},sel=null,sheet=false,view={},closed=false,hideBan=0,norole=${opt.norole ? 'true' : 'false'};
 const NAV=${opt.nav ? 'true' : 'false'};let cur=${JSON.stringify(opt.nav ? opt.startView : 'tasks')};
 let lit=${opt.sideUnlit ? 'false' : 'true'};function paintSide(){['n-tasks','b-tasks'].forEach(i=>{const e=document.getElementById(i);if(e)e.classList.toggle('act',${opt.sideNever ? 'false' : "cur==='tasks'&&lit"});});}
 function go(v){cur=v;if(v==='tasks')lit=true;fetch('/api/nav',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({to:v,lit:lit&&v==='tasks'})});if(v==='tasks'){sheet=false;load();}else render();}
@@ -99,7 +100,7 @@ const $=s=>document.querySelector(s);
 const kindTitle=t=>(t.kind==='follow'?'Abonnement':t.kind==='like'?"J'aime":'Commentaire')+' sur '+({instagram:'Instagram',tiktok:'TikTok'}[t.net]);
 const money=n=>'$'+n.toFixed(4);
 async function api(p,b){const r=await fetch(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});return r.json();}
-async function load(){const r=await fetch('/api/tasks?page='+page);data=await r.json();if(!sel||!data.items.concat(data.current?[data.current]:[]).find(x=>x.id===sel)){sel=(data.running&&data.running.id)||(data.items[0]&&data.items[0].id)||null;}render();}
+async function load(){const r=await fetch('/api/tasks?page='+page);data=await r.json();if(!closed&&(!sel||!data.items.concat(data.current?[data.current]:[]).find(x=>x.id===sel))){sel=(data.running&&data.running.id)||(data.items[0]&&data.items[0].id)||null;}render();}
 const wide=()=>matchMedia('(min-width:1100px)').matches;
 function render(){
   paintSide();
@@ -109,11 +110,11 @@ function render(){
   document.body.classList.toggle('sheet',sheet&&!wide());
   const rows=data.items.map(t=>'<div class="row'+(t.id===sel?' sel':'')+'" data-id="'+t.id+'"><div class="l"><div class="t">'+kindTitle(t)+'</div><div class="s">@'+t.handle+' · places : '+t.places+'</div></div><div class="r">'+money(t.reward)+'</div></div>').join('');
   const from=(page-1)*${opt.pageSize}+1,to=Math.min(page*${opt.pageSize},data.total);
-  const ban=data.running?'<div class="banner"><div><b>Tâche en cours</b><div>'+kindTitle(data.running)+' · commencée il y a 8 min</div></div><button id="cont">Continuer</button></div>':'';
+  const ban=(data.running&&Date.now()>=hideBan)?'<div class="banner"><div><b>Tâche en cours</b><div>'+kindTitle(data.running)+' · commencée il y a 8 min</div></div><button id="cont">Continuer</button></div>':'';
   $('#main').innerHTML=ban+'<div class="head"><b>Instagram 99 tâches · @jrt_vera</b><select><option>Tous</option></select><select><option>Les mieux payées</option></select></div>'+(data.items.length?rows:'<div style="padding:20px;color:#9aa">Aucune tâche pour le moment. Repasse vers 18h.</div>')+(page*${opt.pageSize}>=data.total?'<div class="pager" style="padding-bottom:4px">Fin de la liste.</div>':'')+
   '<div class="pager"><button aria-label="Page précédente" id="pv">‹</button><span>'+(data.total?from+'–'+to+' sur '+data.total:'0')+'</span><button aria-label="Page suivante" id="nx">›</button></div>';
-  document.querySelectorAll('.row').forEach(r=>r.onclick=()=>{sel=+r.dataset.id;sheet=true;view={};render();});
-  const c=$('#cont');if(c)c.onclick=()=>{sel=data.running.id;sheet=true;render();};
+  document.querySelectorAll('.row').forEach(r=>r.onclick=()=>{closed=false;sel=+r.dataset.id;sheet=true;view={};render();});
+  const c=$('#cont');if(c)c.onclick=()=>{closed=false;sel=data.running.id;sheet=true;render();};
   $('#pv').onclick=()=>{if(page>1){page--;load();}};$('#nx').onclick=()=>{if(page*${opt.pageSize}<data.total){page++;load();}};
   renderDetail();
 }
@@ -145,7 +146,7 @@ function renderDetail(){
   d.innerHTML=h;
   const g=id=>document.getElementById(id);
   if(g('x'))g('x').onclick=()=>{sheet=false;render();};
-  if(g('go'))g('go').onclick=async()=>{const r=await api('/api/start',{id:t.id});if(r.error){view={};await load();return;}view={};await load();};
+  if(g('go'))g('go').onclick=async()=>{const r=await api('/api/start',{id:t.id});if(r.error){view={};await load();return;}view={};${opt.startCloses ? "closed=true;sel=null;sheet=false;hideBan=Date.now()+" + (opt.bannerDelay || 0) + ";setTimeout(render," + ((opt.bannerDelay || 0) + 60) + ");" : ''}await load();};
   if(g('lk'))g('lk').onclick=async()=>{const r=await api('/api/link',{id:t.id});window.open(r.url,'_blank');};
   if(g('vf'))g('vf').onclick=async()=>{const r=await api('/api/verify',{id:t.id});${opt.verifyHist ? "if(r.state!=='busy'){cur='history';sheet=false;render();return;}" : ''}view={state:r.state==='busy'?'busy':'verifying'};if(r.state!=='busy')view.state='verifying';await load();};
   if(g('cn'))g('cn').onclick=()=>{const h=document.getElementById('confirmHost');h.innerHTML='<div class="confirm"><div class="box"><div>Annuler cette tâche ?</div><button id="yes">Oui, l\\'annuler</button><button id="no">Garder la tâche</button></div></div>';
@@ -184,7 +185,8 @@ load();
       const page = +u.searchParams.get('page') || 1;
       let open = S.tasks.filter(t => t.status === 'open').sort((a, b) => b.reward - a.reward);
       if (opt.emptyUntilRefresh && S.refreshes === 0) open = [];
-      const running = S.tasks.find(t => t.status === 'running' || t.status === 'busy') || null;
+      let running = S.tasks.find(t => t.status === 'running' || t.status === 'busy') || null;
+      if (!running && opt.ghostBanner) { const g = S.tasks.filter(t => t.status === 'verifying' || t.status === 'done').pop(); if (g) { running = Object.assign({}, g, { status: 'running' }); ev('ghost-banner', { id: g.id }); } }   // le site montre encore « Tâche en cours » pour une tâche DEJA faite
       const current = running || S.tasks.filter(t => t.status === 'verifying').pop() || null;
       return json(res, { items: open.slice((page - 1) * opt.pageSize, page * opt.pageSize), total: open.length, running, current });
     }
@@ -294,17 +296,64 @@ load();
       </script></div></body></html>`);
   });
 
+
+  // --------------------------------------------------------------- TikTok (profil : « Suivre » ; video : coeur dans la colonne de droite)
+  const ttCss = `*{box-sizing:border-box}body{margin:0;background:#fff;color:#161823;font:14px system-ui,sans-serif}.side{position:fixed;left:0;top:0;bottom:0;width:240px;border-right:1px solid #eee;padding:14px}
+  .side div.nv{padding:10px 8px;font-weight:600;cursor:pointer}.side .login{display:block;width:100%;background:#fe2c55;color:#fff;border:0;border-radius:6px;padding:10px;font-weight:700;margin:14px 0;cursor:pointer}
+  .main{margin-left:260px;padding:30px 40px}.btn{background:#fe2c55;color:#fff;border:0;border-radius:6px;padding:8px 24px;font-weight:700;cursor:pointer}.btn.g{background:#eee;color:#161823}
+  .rail{position:fixed;left:700px;top:160px;display:flex;flex-direction:column;gap:18px}.rail button{border:0;background:#f1f1f2;border-radius:24px;width:48px;height:48px;cursor:pointer;font-weight:700}
+  .ovl{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;display:flex;align-items:flex-end;justify-content:center}.ovl div{background:#fff;padding:18px;margin:20px;border-radius:10px}`;
+  const ttSide = () => `<div class="side"><div class="nv">Pour toi</div><div class="nv">Explorer</div><div class="nv">Suivis</div><div class="nv">Amis</div><div class="nv">LIVE</div>${S.ttLoggedIn ? '<div class="nv">Profil</div>' : '<button class="login" id="lg">Se connecter</button>'}
+    <div style="margin-top:20px;font-size:12px;color:#888">Comptes suggérés</div><div class="nv">sugg1 <button class="btn g" id="sg" style="padding:2px 8px">Suivre</button></div></div>`;
+  const ttCookie = () => opt.ttCookie ? `<div class="ovl" id="ck"><div>Cookies <button class="btn g" id="ckn">Refuser tout</button> <button class="btn" id="cky">Autoriser tous les cookies</button></div></div><script>document.getElementById('ckn').onclick=()=>document.getElementById('ck').remove();document.getElementById('cky').onclick=()=>fetch('/tt/cookie-accept');</script>` : '';
+  const ttLoginModal = `<div class="ovl" id="lm" role="dialog" aria-modal="true"><div><h2>Connectez-vous à TikTok</h2><button class="btn g">Continuer avec Google</button></div></div>`;
+  const ttServer = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/tt/follow') { const h = u.searchParams.get('h'); S.igFollowed.add(h); ev('follow', { h, net: 'tiktok' }); return json(res, { ok: 1 }); }
+    if (u.pathname === '/tt/like') { const p = u.searchParams.get('p'); S.igLiked.add(p); ev('like', { p, net: 'tiktok' }); return json(res, { ok: 1 }); }
+    if (u.pathname === '/tt/header-suivre') { ev('HEADER-SUIVRE-CLICKED'); return json(res, {}); }
+    if (u.pathname === '/tt/suggest-suivre') { ev('SUGGESTION-SUIVRE-CLICKED'); return json(res, {}); }
+    if (u.pathname === '/tt/cookie-accept') { ev('COOKIE-ACCEPTED'); return json(res, {}); }
+    if (u.pathname === '/tt/login-seen') { ev('tt-login-wall'); return json(res, {}); }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    const parts = u.pathname.split('/').filter(Boolean);
+    ev('tt-visit', { path: u.pathname });
+    const h = (parts[0] || '@x').replace(/^@/, '');
+    if (parts[1] === 'video') {
+      const pid = parts[2];
+      return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>${h} sur TikTok</title><style>${ttCss}</style></head><body>${ttSide()}<div class="main"><b>@${h}</b> <button class="btn" id="hs" aria-label="Suivre">Suivre</button>
+        <div style="width:360px;height:560px;background:#222;margin:12px 0"></div></div>
+        <div class="rail"><button data-e2e="like-icon" id="heart" aria-label="Aimer la vidéo 394 J'aime" ${opt.ttNoState ? '' : 'aria-pressed="false"'}><span>394</span></button>
+        <button aria-label="Lire ou ajouter des commentaires. 16 commentaires" id="cm"><span>16</span></button><button aria-label="Ajouter aux favoris. 4 enregistrements"><span>4</span></button><button aria-label="Partager la vidéo"><span>2</span></button></div>
+        <div style="margin-left:900px;position:fixed;top:300px;left:560px"><button id="cl" aria-label="Aimer le commentaire" data-e2e="comment-like-icon" style="width:20px;height:20px">♥</button></div>
+        ${S.ttLoggedIn ? '' : '<div class="" id="slot"></div>'}${ttCookie()}
+        <script>const pid=${JSON.stringify(pid)},loggedIn=${S.ttLoggedIn};
+        document.getElementById('heart').onclick=function(){const b=this;if(!loggedIn){document.body.insertAdjacentHTML('beforeend',${JSON.stringify(ttLoginModal)});fetch('/tt/login-seen');return;}fetch('/tt/like?p='+pid);${opt.ttNoState ? '' : "setTimeout(()=>b.setAttribute('aria-pressed','true'),250);"}};
+        document.getElementById('hs').onclick=()=>fetch('/tt/header-suivre');document.getElementById('cl').onclick=()=>fetch('/tt/header-suivre');
+        document.getElementById('sg').onclick=()=>fetch('/tt/suggest-suivre');const lg=document.getElementById('lg');if(lg)lg.onclick=()=>fetch('/tt/login-seen');</script></body></html>`);
+    }
+    const already = S.igFollowed.has(h);
+    return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>${h} (@${h}) TikTok</title><style>${ttCss}</style></head><body>${ttSide()}<div class="main">
+      <div style="display:flex;gap:30px;align-items:center"><div style="width:110px;height:110px;border-radius:55px;background:#ccc"></div><div><h2 style="margin:0">${h}</h2><div style="margin:8px 0">${already ? '<button class="btn g" id="fb" data-e2e="follow-button">Abonné(e)</button>' : '<button class="btn" id="fb" data-e2e="follow-button">Suivre</button>'} <button class="btn g">Message</button></div>
+      <div>1 Suivis · 114.4K Followers · 2388 J'aime</div></div></div>
+      <div style="margin-top:30px"><b>Vidéos</b> · <b>A aimé</b></div></div>${ttCookie()}
+      <script>const loggedIn=${S.ttLoggedIn};document.getElementById('fb').onclick=function(){const b=this;if(b.textContent!=='Suivre')return;if(!loggedIn){document.body.insertAdjacentHTML('beforeend',${JSON.stringify(ttLoginModal)});fetch('/tt/login-seen');return;}
+        fetch('/tt/follow?h=${h}').then(()=>setTimeout(()=>{b.textContent='Abonné(e)';b.className='btn g';},250));};
+      document.getElementById('sg').onclick=()=>fetch('/tt/suggest-suivre');const lg=document.getElementById('lg');if(lg)lg.onclick=()=>fetch('/tt/login-seen');</script></body></html>`);
+  });
+
   return new Promise(resolve => {
+    ttServer.listen(0, '127.0.0.1', () => { ttPort = ttServer.address().port; });
     igServer.listen(0, '127.0.0.1', () => {
       igPort = igServer.address().port;
       prServer.listen(0, '127.0.0.1', () => {
         prPort = prServer.address().port;
         resolve({
-          S, prPort, igPort, events: S.events,
+          S, prPort, igPort, ttPort, ttHost: `127.0.0.1:${ttPort}`, setTtLogin(v) { S.ttLoggedIn = v; }, events: S.events,
           prUrl: `http://127.0.0.1:${prPort}/tasks`, prHost: `127.0.0.1:${prPort}`, igHost: `127.0.0.1:${igPort}`,
           setLogin(v) { S.igLoggedIn = v; }, setCf(v) { S.cf = !!v; }, igUrl: `http://127.0.0.1:${igPort}/`,
           count(type) { return S.events.filter(e => e.type === type).length; },
-          close() { prServer.close(); igServer.close(); }
+          close() { prServer.close(); igServer.close(); ttServer.close(); }
         });
       });
     });

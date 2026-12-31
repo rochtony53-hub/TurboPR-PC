@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('prbot', {
       activate: (id, tab) => call('chrome:activate', id, tab),
       takeNewWindows: id => call('chrome:takeNewWindows', id),
       setCapture: (id, on_) => call('chrome:setCapture', id, !!on_),
+      setSaver: (id, on_) => call('chrome:setSaver', id, !!on_),
       tabUrl: (id, tab) => call('chrome:tabUrl', id, tab),
       readClipboard: () => call('clipboard:read')
     }

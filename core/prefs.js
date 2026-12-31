@@ -7,19 +7,22 @@
   'use strict';
 
   var DEFAULTS = {
+    maxPerHour: 0,           // 0 = illimite : pause puis reprise automatique (fenetre glissante de 60 min)
     maxPerDay: 0,            // 0 = illimite
     minGap: 3, maxGap: 6,    // ecart entre deux taches (s)
     pauseEvery: 40, pauseMin: 60, pauseMax: 120,   // pause de protection (toutes les N taches, en s)
-    speed: 3,                // 1 Prudent .. 5 Ultra Pro (3 = Rapide ; l'APK demarre en Normal)
+    speed: 6,                // 1 Prudent .. 5 Ultra Pro, 6 = Éclair ×3 (3 fois Ultra Pro, defaut depuis 0.5.2)
+    dataSaver: true,         // economiseur de donnees : pas d'images Instagram ni de videos pendant que le robot travaille (forfait / connexion lente)
     cursor: true,            // curseur visible
     preview: true,           // apercu en direct (captures de la page Chrome)
     notif: true,             // son / notification de fin
     testMode: false,         // mode test : verifie, n'envoie rien
-    netIg: true,             // reseau Instagram (seul gere sur PC)
+    netIg: true,             // reseau Instagram
+    netTt: true,             // reseau TikTok (Suivre / J'aime) : depuis 0.5.2
     kindFollow: true, kindLike: true,
     mode: 'embedded',        // 'embedded' (navigateur INTEGRE, defaut) | 'chrome' (Chrome / Edge / Brave reel, au choix)
     browser: 'auto',         // mode 'chrome' : 'auto' | 'chrome' | 'edge' | 'brave' | 'custom' (chemin dans browserPath)
-    rev: 3,                  // version du format : 3 = navigateur integre par defaut (reglages d'avant : une fois, retour a « integre »)
+    rev: 4,                  // version du format : 3 = navigateur integre par defaut ; 4 = vitesse Éclair ×3 par defaut (reglages d'avant : une fois)
     port: 9223,              // port de debogage local (127.0.0.1)
     browserPath: '',         // chemin d'un autre navigateur (vide = Chrome / Edge / Brave auto)
     skin: 'pro',             // 'pro' | 'gamer'
@@ -35,15 +38,15 @@
   };
   function siteOf(p) { return SITES[p && p.site === 'turbo' ? 'turbo' : 'pr']; }
 
-  var SPEED_NAMES = ['Prudent', 'Normal', 'Rapide', 'Turbo', 'Ultra Pro'];
-  var SPEED_FACTORS = [0.65, 1.0, 1.5, 2.2, 3.0];
+  var SPEED_NAMES = ['Prudent', 'Normal', 'Rapide', 'Turbo', 'Ultra Pro', '\u00c9clair \u00d73'];
+  var SPEED_FACTORS = [0.65, 1.0, 1.5, 2.2, 3.0, 9.0];
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function int(v, d) { var n = parseInt(v, 10); return isFinite(n) ? n : d; }
   function bool(v, d) { return typeof v === 'boolean' ? v : d; }
 
-  function speedFactor(level) { return SPEED_FACTORS[clamp(int(level, DEFAULTS.speed), 1, 5) - 1]; }
-  function speedName(level) { return SPEED_NAMES[clamp(int(level, DEFAULTS.speed), 1, 5) - 1]; }
+  function speedFactor(level) { return SPEED_FACTORS[clamp(int(level, DEFAULTS.speed), 1, 6) - 1]; }
+  function speedName(level) { return SPEED_NAMES[clamp(int(level, DEFAULTS.speed), 1, 6) - 1]; }
   /** Multiplicateur de delais du robot (plus rapide = delais plus courts). */
   function speedMult(level) { return Math.round(100 / speedFactor(level)) / 100; }
 
@@ -51,19 +54,21 @@
   function normalize(o) {
     o = o || {};
     var D = DEFAULTS, r = {};
+    r.maxPerHour = clamp(int(o.maxPerHour, D.maxPerHour), 0, 10000);
     r.maxPerDay = clamp(int(o.maxPerDay, D.maxPerDay), 0, 100000);
     r.minGap = clamp(int(o.minGap, D.minGap), 1, 3600);
     r.maxGap = Math.max(r.minGap, clamp(int(o.maxGap, D.maxGap), 1, 7200));
     r.pauseEvery = clamp(int(o.pauseEvery, D.pauseEvery), 0, 10000);
     r.pauseMin = clamp(int(o.pauseMin, D.pauseMin), 1, 3600);
     r.pauseMax = Math.max(r.pauseMin, clamp(int(o.pauseMax, D.pauseMax), 1, 7200));
-    r.speed = clamp(int(o.speed, D.speed), 1, 5);
+    r.speed = clamp(int(o.speed, D.speed), 1, 6);
+    r.dataSaver = bool(o.dataSaver, D.dataSaver);
     r.cursor = bool(o.cursor, D.cursor); r.preview = bool(o.preview, D.preview); r.notif = bool(o.notif, D.notif);
-    r.testMode = bool(o.testMode, D.testMode); r.netIg = bool(o.netIg, D.netIg);
+    r.testMode = bool(o.testMode, D.testMode); r.netIg = bool(o.netIg, D.netIg); r.netTt = bool(o.netTt, D.netTt);
     r.kindFollow = bool(o.kindFollow, D.kindFollow); r.kindLike = bool(o.kindLike, D.kindLike);
     r.mode = o.mode === 'chrome' ? 'chrome' : 'embedded';
     r.browser = ['auto', 'chrome', 'edge', 'brave', 'custom'].indexOf(o.browser) >= 0 ? o.browser : 'auto';
-    r.rev = 3;
+    r.rev = 4;
     r.port = clamp(int(o.port, D.port), 1024, 65535);
     r.browserPath = typeof o.browserPath === 'string' ? o.browserPath.replace(/[\r\n"]/g, '').trim().slice(0, 400) : '';
     r.skin = o.skin === 'gamer' ? 'gamer' : 'pro';
@@ -79,10 +84,11 @@
     var site = siteOf(p);
     return {
       siteName: site.name, prUrl: site.url, prHost: site.host,
-      follow: p.netIg && p.kindFollow, like: p.netIg && p.kindLike,
+      netIg: p.netIg, netTt: p.netTt,
+      follow: (p.netIg || p.netTt) && p.kindFollow, like: (p.netIg || p.netTt) && p.kindLike,
       speed: speedMult(p.speed), minGap: p.minGap, maxGap: p.maxGap,
       pauseEvery: p.pauseEvery, pauseMin: p.pauseMin, pauseMax: p.pauseMax,
-      maxPerDay: p.maxPerDay, dayDone: dayDone | 0
+      maxPerDay: p.maxPerDay, maxPerHour: p.maxPerHour, dayDone: dayDone | 0
     };
   }
 
@@ -94,6 +100,7 @@
     if (this.v) return this.v;
     var raw = {};
     try { raw = JSON.parse(this.st.getItem(this.key) || '{}') || {}; } catch (e) { raw = {}; }
+    if ((parseInt(raw.rev, 10) || 0) < 4) raw.speed = 6;                      // 0.5.2 : « Éclair ×3 » devient la vitesse par defaut (une fois ; le choix suivant de l'utilisateur est respecte)
     if ((parseInt(raw.rev, 10) || 0) < 3) raw.mode = 'embedded';              // anciens reglages : le navigateur integre devient le choix par defaut (modifiable)
     this.v = normalize(raw);
     return this.v;
@@ -131,8 +138,20 @@
   };
   /** kind : 1 abonnement, 2 j'aime, 3 commentaire. */
   Stats.prototype.done = function (kind) {
+    this.pushHour();
     this.add(ST.DONE, 1);
     if (kind === 1) this.add(ST.FOLLOW, 1); else if (kind === 2) this.add(ST.LIKE, 1); else if (kind === 3) this.add(ST.COMMENT, 1);
+  };
+  /** Dates (ms) des validations des 60 dernieres minutes : la limite « par heure » survit a un arret / redemarrage du robot. */
+  Stats.prototype.hourStamps = function () {
+    var raw = '', now = this.now(), r = [];
+    try { raw = this.st.getItem(this.k('hour')) || ''; } catch (e) { raw = ''; }
+    raw.split(',').forEach(function (x) { var t = parseInt(x, 10); if (isFinite(t) && t > now - 3600000 && t <= now + 60000) r.push(t); });
+    return r;
+  };
+  Stats.prototype.pushHour = function () {
+    var a = this.hourStamps(); a.push(this.now());
+    try { this.st.setItem(this.k('hour'), a.join(',')); } catch (e) { /* ignore */ }
   };
   Stats.prototype.doneToday = function () { return this.get(dayKey(new Date(this.now())))[ST.DONE]; };
   /** On garde 60 jours au maximum. */

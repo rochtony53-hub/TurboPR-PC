@@ -100,7 +100,7 @@
             <div class="rack">
               <label class="ch"><input type="checkbox" id="rkFollow"><i class="led"></i><span>Instagram › Abonnement</span></label>
               <label class="ch"><input type="checkbox" id="rkLike"><i class="led"></i><span>Instagram › J'aime</span></label>
-              <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>TikTok</span><em>non géré sur PC</em></label>
+              <label class="ch"><input type="checkbox" id="rkTt"><i class="led"></i><span>TikTok › Suivre + J'aime</span></label>
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>X (Twitter)</span><em>non géré sur PC</em></label>
               <label class="ch off"><input type="checkbox" disabled><i class="led"></i><span>Facebook</span><em>non géré sur PC</em></label>
               <div class="ch off site"><i class="led" data-s="ok"></i><span id="rkSiteT">Site : PR.SOCIAL</span><em>choisi au-dessus de la scène</em></div>
@@ -149,7 +149,7 @@
           <div class="panel">
             <h3>Vitesse du robot</h3>
             <div class="knobrow">
-              <div id="kSpeed" class="knob" role="slider" tabindex="0" aria-label="Vitesse" aria-valuemin="1" aria-valuemax="5" aria-valuenow="2"><i></i></div>
+              <div id="kSpeed" class="knob" role="slider" tabindex="0" aria-label="Vitesse" aria-valuemin="1" aria-valuemax="6" aria-valuenow="2"><i></i></div>
               <div class="kv"><b id="kName">Normal</b><small id="kFactor">×1,0</small></div>
             </div>
             <div class="lvls" id="lvls"></div>
@@ -167,11 +167,13 @@
 
           <div class="panel">
             <h3>Limite et types</h3>
+            <div class="fld"><label for="sMaxHour">Limite par heure (0 = illimité) · pause puis reprise automatique</label><input id="sMaxHour" type="number" min="0" max="10000"></div>
             <div class="fld"><label for="sMaxDay">Limite par jour (0 = illimité)</label><input id="sMaxDay" type="number" min="0" max="100000"></div>
             <label class="sw"><input type="checkbox" id="sNetIg"><i></i><span>Réseau Instagram</span></label>
+            <label class="sw"><input type="checkbox" id="sNetTt"><i></i><span>Réseau TikTok <em>(connectez-vous à TikTok dans l'onglet du navigateur)</em></span></label>
             <label class="sw"><input type="checkbox" id="sKindFollow"><i></i><span>Abonnement (Suivre)</span></label>
             <label class="sw"><input type="checkbox" id="sKindLike"><i></i><span>J'aime</span></label>
-            <label class="sw dis"><input type="checkbox" disabled><i></i><span>TikTok · X · Facebook <em>non gérés sur PC</em></span></label>
+            <label class="sw dis"><input type="checkbox" disabled><i></i><span>X · Facebook <em>non gérés sur PC</em></span></label>
           </div>
 
           <div class="panel">
@@ -179,6 +181,7 @@
             <label class="sw"><input type="checkbox" id="sCursor"><i></i><span>Curseur visible (le robot déplace un vrai curseur)</span></label>
             <label class="sw" id="swPreview"><input type="checkbox" id="sPreview"><i></i><span>Aperçu en direct (mode Chrome / Edge / Brave)</span></label>
             <label class="sw"><input type="checkbox" id="sNotif"><i></i><span>Notification à la fin</span></label>
+            <label class="sw"><input type="checkbox" id="sSaver"><i></i><span>Économiseur de données : pas d'images Instagram ni de vidéos (forfait réduit, page plus rapide)</span></label>
             <label class="sw"><input type="checkbox" id="sTest"><i></i><span>Mode test : s'arrête avant « Vérifier » (rien n'est envoyé)</span></label>
             <h3 class="sub">Apparence</h3>
             <div class="seg" id="sSkin"><button data-skin="pro">Pro</button><button data-skin="gamer">Gamer</button></div>

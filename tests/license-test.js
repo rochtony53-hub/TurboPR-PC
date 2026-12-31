@@ -124,6 +124,49 @@ function mk(o) {
   ck('aucun serveur : -1', (await Lic.netTime(['http://127.0.0.1:1/'], 1000)) === -1);
   srv.close();
 
+  // ---- v0.5.2 : le jeton survit aux redemarrages (arret brutal en pleine ecriture, lecture du registre qui echoue)
+  {
+    const dir = tmp(), clock = { now: t0 };
+    const mkm = (ms, extra) => new Lic.LicenseManager(Object.assign({ dir, pubkeyB64: V.pubkey, now: () => clock.now, netTime: async () => clock.now, tzOffsetMs: () => 0, machineSeed: ms }, extra || {}));
+    const a = mkm(() => V.seeds.dev1);
+    const act = await a.activate(tok('until_2030_dev1'));
+    ck('persistance : jeton active (identifiant machine lu)', act.ok && a.status() === Lic.ACTIVE, act.message);
+    const code1 = a.deviceCode();
+    // redemarrage : la lecture du registre ECHOUE (renvoie '') -> meme code appareil, jeton toujours actif
+    const b = mkm(() => '');
+    ck('persistance : meme code appareil si la lecture du registre echoue', b.deviceCode() === code1, b.deviceCode() + ' vs ' + code1);
+    ck('persistance : jeton toujours actif apres redemarrage', b.status() === Lic.ACTIVE);
+    // redemarrage : la lecture renvoie une AUTRE valeur -> l'identifiant memorise gagne
+    const c = mkm(() => 'pc:autre-valeur');
+    ck('persistance : l\u2019identifiant memorise gagne sur une lecture differente', c.deviceCode() === code1 && c.status() === Lic.ACTIVE);
+    // arret brutal : fichier principal tronque / vide -> la copie de secours reprend
+    const f = path.join(dir, 'license.json');
+    fs.writeFileSync(f, '{"exp":1789');
+    ck('arret brutal : fichier tronque -> copie de secours, jeton actif', mkm(() => V.seeds.dev1).status() === Lic.ACTIVE);
+    fs.writeFileSync(f, '');
+    ck('arret brutal : fichier vide -> copie de secours, jeton actif', mkm(() => V.seeds.dev1).status() === Lic.ACTIVE);
+    // pas de fichier temporaire oublie, ecriture atomique
+    ck('ecriture atomique : pas de .tmp restant', !fs.existsSync(f + '.tmp'));
+    // falsification : fichier principal modifie ET copie de secours modifiee -> refus
+    const raw = JSON.parse(fs.readFileSync(f + '.bak', 'utf8')); raw.exp += 99 * DAY;
+    fs.writeFileSync(f, JSON.stringify(raw)); fs.writeFileSync(f + '.bak', JSON.stringify(raw));
+    ck('falsification du fichier principal : refuse', mkm(() => V.seeds.dev1).status() === Lic.TAMPERED);
+  }
+  {
+    // « last » n'est pas reecrit a chaque appel (moins de risque d'arret pendant une ecriture)
+    const dir = tmp(), clock = { now: t0 };
+    const m = new Lic.LicenseManager({ dir, pubkeyB64: V.pubkey, seed: V.seeds.dev1, now: () => clock.now, netTime: async () => clock.now, tzOffsetMs: () => 0 });
+    await m.activate(tok('until_2030_dev1'));
+    const f = path.join(dir, 'license.json'), before = fs.readFileSync(f, 'utf8');
+    for (let i = 1; i <= 20; i++) { clock.now = t0 + i * 1000; m.cache = null; m.status(); }
+    ck('pas de reecriture a chaque appel (20 appels en 20 s)', fs.readFileSync(f, 'utf8') === before);
+    clock.now = t0 + 90000; m.cache = null; m.status();
+    ck('« last » enregistre apres 60 s', fs.readFileSync(f, 'utf8') !== before);
+    const m2 = new Lic.LicenseManager({ dir, pubkeyB64: V.pubkey, seed: V.seeds.dev1, now: () => t0 + 91000, netTime: async () => t0, tzOffsetMs: () => 0 });
+    clock.now = t0 + 30 * 60000; m.cache = null; m.status();
+    ck('anti-recul toujours actif (heure reculee de 25 min : refuse)', (() => { const m3 = new Lic.LicenseManager({ dir, pubkeyB64: V.pubkey, seed: V.seeds.dev1, now: () => t0 + 5 * 60000, netTime: async () => t0, tzOffsetMs: () => 0 }); return m3.status() === Lic.CLOCK; })());
+  }
+
   ck('formatRemaining : jours', Lic.formatRemaining(12 * DAY + 5 * 3600000) === '12 j 5 h');
   ck('formatRemaining : minutes', Lic.formatRemaining(12 * 60000) === '12 min');
   console.log(`\nLicence PC : ${pass} vérifications, ${fail} échec(s)`);

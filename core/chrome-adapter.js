@@ -12,7 +12,7 @@
   /** opt : { cursor: true, scale: 1 (tests : > 1 = horloge virtuelle acceleree), rnd, ui: { show(tab) } } */
   function ChromeAdapter(io, opt) {
     opt = opt || {};
-    this.io = io; this.cursor = opt.cursor !== false; this.wheel = opt.wheel !== false; this.speed = opt.speed || 1; this.wheelLog = 0; this.wheelFallback = 0; this.scale = opt.scale || 1; this.rnd = opt.rnd || Math.random; this.ui = opt.ui || null;
+    this.io = io; this.saver = opt.saver !== false; this.cursor = opt.cursor !== false; this.wheel = opt.wheel !== false; this.speed = opt.speed || 1; this.wheelLog = 0; this.wheelFallback = 0; this.scale = opt.scale || 1; this.rnd = opt.rnd || Math.random; this.ui = opt.ui || null;
     this.v = Date.now(); this.pos = { pr: null, ig: null }; this.clicksLog = []; this.cfSeen = 0;
   }
   var P = ChromeAdapter.prototype;
@@ -26,8 +26,11 @@
     if (this.scale > 1) { this.v += ms; return new Promise(function (r) { setTimeout(r, Math.max(1, ms / self.scale)); }); }
     return new Promise(function (r) { setTimeout(r, ms); });
   };
-  P.begin = function () { return this.io.setCapture(true); };
-  P.end = async function () { try { await this.io.setCapture(false); } catch (e) { /* ignore */ } await this._hideCursors(); };
+  P.begin = async function () {
+    await this.io.setCapture(true);
+    if (this.saver && this.io.setSaver) { try { await this.io.setSaver(true); } catch (e) { /* l'economiseur est facultatif */ } }
+  };
+  P.end = async function () { try { await this.io.setCapture(false); } catch (e) { /* ignore */ } if (this.io.setSaver) { try { await this.io.setSaver(false); } catch (e) { /* ignore */ } } await this._hideCursors(); };
   P._hideCursors = async function () { for (var k in this.pos) { this.pos[k] = null; try { await this._ev(k, PS.call('cursorHide')); } catch (e) { /* page fermee */ } } };
 
   /** Commande CDP ; les erreurs de connexion / de licence sont « fatales » (le bot s'arrete avec un message clair). */

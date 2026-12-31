@@ -19,7 +19,7 @@ async function scenario(browser, name, o) {
   await ig.setViewportSize({ width: 1000, height: 700 });
   await pr.goto(m.prUrl, { waitUntil: 'domcontentloaded' });
   const a = new PWAdapter(pr, ig, o.clock || 10);
-  const bot = new Bot(a, Object.assign({ prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, speed: 1, rnd: () => 0.5 }, o.bot || {}));
+  const bot = new Bot(a, Object.assign({ prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, ttHost: m.ttHost, speed: 1, rnd: () => 0.5 }, o.bot || {}));
   if (o.during) o.during(m, bot, a);
   const guard = setTimeout(() => bot.stop('délai du test dépassé'), o.limit || 120000);
   await bot.run();
@@ -132,6 +132,72 @@ const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
     ck('5 pauses croissantes 5,10,20,30,30', JSON.stringify(pauses) === JSON.stringify([5, 10, 20, 30, 30]), JSON.stringify(pauses));
     ck('puis arrêt de sécurité', !bot.running && bot.journal.some(l => /arrêt de sécurité/.test(l)));
     ck('aucune tâche comptée', bot.stats.done === 0);
+    forbidden(m);
+  } });
+  // ---- v0.5.2 : après « Commencer » le site referme la fenêtre et n'affiche « Continuer » qu'un peu plus tard : le bot attend SA tâche (jamais une autre ligne)
+  for (const view of [NARROW, WIDE]) {
+    for (const speed of [1, 0.11]) {
+      await scenario(browser, 'Commencer referme la fenêtre, bandeau « Continuer » tardif (vitesse ' + (speed === 1 ? 'normale' : 'Éclair ×3') + ')', { view, mock: { startCloses: true, bannerDelay: 1500 }, bot: { maxTasks: 3, speed }, check(m, bot) {
+        ck('3 tâches faites', bot.stats.done === 3, 'faites=' + bot.stats.done);
+        ck('JAMAIS « autre tâche déjà en cours » (pas de clic sur une autre ligne après Commencer)', m.count('start-refused') === 0, 'refus=' + m.count('start-refused'));
+        ck('chaque tâche commencée une seule fois', new Set(starts(m)).size === starts(m).length, JSON.stringify(starts(m)));
+        ck('lien Instagram ouvert une seule fois par tâche', m.events.filter(e => e.type === 'link-open').length === 3, 'liens=' + m.events.filter(e => e.type === 'link-open').length);
+        ck('3 vérifications', m.count('verify') === 3);
+        forbidden(m);
+      } });
+    }
+  }
+  // ---- v0.5.2 : plus aucune tâche à faire : le bot ACTUALISE la liste, il ne rentre pas dans les tâches déjà faites
+  const TWO = [{ id: 3, kind: 'follow', net: 'instagram', handle: 'f1', places: 4, reward: 0.0029 }, { id: 5, kind: 'follow', net: 'instagram', handle: 'f2', places: 2, reward: 0.0022 }];
+  for (const ghost of [false, true]) {
+    for (const view of [NARROW, WIDE]) {
+      await scenario(browser, 'Plus de tâche : actualisation de la liste' + (ghost ? ', bandeau « Continuer » fantôme sur une tâche déjà faite' : '') + ' [' + (view.width < 1100 ? 'étroite' : 'large') + ']', { view, mock: { tasks: TWO, nav: true, startView: 'tasks', ghostBanner: ghost }, limit: 60000, during(m, bot) { const t = setInterval(() => { if (bot.stats.done >= 2 && Date.now() - (bot.__t || (bot.__t = Date.now())) > 15000) { clearInterval(t); bot.stop('fin du test'); } }, 500); }, check(m, bot) {
+        ck('les 2 tâches ont été faites', bot.stats.done === 2, 'faites=' + bot.stats.done);
+        const links = m.events.filter(e => e.type === 'link-open').map(e => e.id);
+        ck('aucune tâche déjà faite n’est rouverte (1 lien par tâche)', links.length === 2 && new Set(links).size === 2, JSON.stringify(links));
+        ck('exactement 2 vérifications (pas de re-vérification)', m.count('verify') === 2, 'verify=' + m.count('verify'));
+        ck('le bot actualise la liste au lieu de rester dans une tâche', m.S.refreshes >= 1 || bot.journal.some(l => /ctualis|echarg|Rechargement|recharg/.test(l)), 'refreshes=' + m.S.refreshes);
+        if (ghost) ck('le bandeau fantôme a bien été montré par le faux site', m.count('ghost-banner') > 0, 'n=' + m.count('ghost-banner'));
+        forbidden(m);
+      } });
+    }
+  }
+  // ---- v0.5.2 : TikTok (Suivre + J'aime), lu comme Instagram : on choisit la tâche, Commencer, lien direct, action, retour, vérification
+  const TT = [{ id: 11, kind: 'follow', net: 'tiktok', handle: 'tf1', places: 4, reward: 0.0048 }, { id: 12, kind: 'like', net: 'tiktok', handle: 'tl1', places: 9, reward: 0.001, post: '7001' },
+    { id: 13, kind: 'follow', net: 'instagram', handle: 'f1', places: 4, reward: 0.0029 }, { id: 14, kind: 'follow', net: 'tiktok', handle: 'tf2', places: 3, reward: 0.0021 }];
+  for (const view of [NARROW, WIDE]) {
+    const vn = view.width < 1100 ? 'étroite' : 'large';
+    await scenario(browser, 'TikTok : Suivre + J’aime + Instagram mélangés [' + vn + ']', { view, mock: { tasks: TT, nav: true, startView: 'tasks' }, bot: { netTt: true, maxTasks: 4 }, check(m, bot) {
+      ck('4 tâches faites (3 TikTok + 1 Instagram)', bot.stats.done === 4, 'faites=' + bot.stats.done);
+      const fl = m.events.filter(e => e.type === 'follow' && e.net === 'tiktok').map(e => e.h).sort();
+      ck('Suivre TikTok fait sur tf1 et tf2', JSON.stringify(fl) === '["tf1","tf2"]', JSON.stringify(fl));
+      ck('J’aime TikTok fait sur la vidéo 7001', m.events.some(e => e.type === 'like' && e.net === 'tiktok' && e.p === '7001'));
+      ck('Suivre Instagram fait sur f1', m.events.some(e => e.type === 'follow' && e.h === 'f1' && !e.net));
+      ck('4 vérifications', m.count('verify') === 4, 'verify=' + m.count('verify'));
+      ck('un seul lien ouvert par tâche', m.count('link-open') === 4, 'liens=' + m.count('link-open'));
+      ck('jamais « autre tâche déjà en cours »', m.count('start-refused') === 0);
+      forbidden(m);
+    } });
+  }
+  await scenario(browser, 'TikTok : J’aime sans information d’état (ni aria-pressed)', { view: WIDE, mock: { tasks: [TT[1]], nav: true, startView: 'tasks', ttNoState: true }, bot: { netTt: true, maxTasks: 1 }, check(m, bot) {
+    ck('J’aime fait puis vérifié', bot.stats.done === 1 && m.count('verify') === 1, 'faites=' + bot.stats.done);
+    ck('le cœur est appuyé une seule fois', m.events.filter(e => e.type === 'like').length === 1, 'likes=' + m.events.filter(e => e.type === 'like').length);
+    forbidden(m);
+  } });
+  await scenario(browser, 'TikTok : bandeau cookies (« Refuser tout »)', { view: WIDE, mock: { tasks: [TT[0], TT[1]], nav: true, startView: 'tasks', ttCookie: true }, bot: { netTt: true, maxTasks: 2 }, check(m, bot) {
+    ck('2 tâches faites malgré le bandeau', bot.stats.done === 2, 'faites=' + bot.stats.done);
+    ck('cookies jamais acceptés', m.count('COOKIE-ACCEPTED') === 0);
+    forbidden(m);
+  } });
+  await scenario(browser, 'TikTok : compte non connecté → tâche laissée, le robot continue avec Instagram', { view: WIDE, mock: { tasks: [TT[0], TT[2], TT[3]], nav: true, startView: 'tasks', ttLogin: true }, bot: { netTt: true, maxTasks: 1 }, check(m, bot) {
+    ck('la tâche Instagram est faite', bot.stats.done === 1 && m.events.some(e => e.type === 'follow' && e.h === 'f1'), 'faites=' + bot.stats.done);
+    ck('aucune action TikTok sans connexion', !m.events.some(e => e.net === 'tiktok' && (e.type === 'follow' || e.type === 'like')));
+    ck('TikTok mis de côté : une seule visite de profil TikTok', m.events.filter(e => e.type === 'tt-visit').length === 1, 'visites=' + m.events.filter(e => e.type === 'tt-visit').length);
+    ck('la tâche TikTok est annulée proprement (jamais « Le lien ne fonctionne pas »)', m.count('cancel') >= 1 && m.count('BROKEN-LINK-CLICKED') === 0);
+    forbidden(m);
+  } });
+  await scenario(browser, 'TikTok désactivé (par défaut du robot) : tâches TikTok ignorées', { view: WIDE, mock: { tasks: [TT[0], TT[2]], nav: true, startView: 'tasks' }, bot: { maxTasks: 1 }, check(m, bot) {
+    ck('Instagram fait, TikTok jamais visité', bot.stats.done === 1 && m.events.filter(e => e.type === 'tt-visit').length === 0, 'faites=' + bot.stats.done);
     forbidden(m);
   } });
   await browser.close();

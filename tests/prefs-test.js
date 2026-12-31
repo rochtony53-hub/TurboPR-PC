@@ -9,7 +9,7 @@ const d = P.normalize({});
 t('defaut maxPerDay 0', d.maxPerDay === 0);
 t('defaut ecart 3-6', d.minGap === 3 && d.maxGap === 6);
 t('defaut pause 40 / 60-120', d.pauseEvery === 40 && d.pauseMin === 60 && d.pauseMax === 120);
-t('defaut vitesse 3 (Rapide : plus rapide que l\'APK)', d.speed === 3 && P.speedName(d.speed) === 'Rapide');
+t('defaut vitesse 6 (Éclair ×3)', d.speed === 6 && P.speedName(d.speed) === '\u00c9clair \u00d73' && d.dataSaver === true);
 t('defaut curseur actif, navigateur integre, port 9223', d.cursor === true && d.mode === 'embedded' && d.browser === 'auto' && d.port === 9223);
 t('defaut test off', d.testMode === false);
 
@@ -23,8 +23,8 @@ t('maxGap borne haute 7200', P.normalize({ minGap: 3, maxGap: 99999 }).maxGap ==
 t('pauseEvery 0 accepte (desactive)', P.normalize({ pauseEvery: 0 }).pauseEvery === 0);
 t('pauseEvery borne haute', P.normalize({ pauseEvery: 99999 }).pauseEvery === 10000);
 t('pauseMax >= pauseMin', P.normalize({ pauseMin: 300, pauseMax: 10 }).pauseMax === 300);
-t('vitesse bornee 1..5', P.normalize({ speed: 0 }).speed === 1 && P.normalize({ speed: 9 }).speed === 5);
-t('texte invalide -> defaut', P.normalize({ minGap: 'abc', speed: null }).minGap === 3 && P.normalize({ speed: null }).speed === 3);
+t('vitesse bornee 1..6', P.normalize({ speed: 0 }).speed === 1 && P.normalize({ speed: 9 }).speed === 6);
+t('texte invalide -> defaut', P.normalize({ minGap: 'abc', speed: null }).minGap === 3 && P.normalize({ speed: null }).speed === 6);
 t('booleens invalides -> defaut', P.normalize({ cursor: 'oui' }).cursor === true);
 t('mode inconnu -> integre ; chrome conserve ; ancien « integrated » -> integre', P.normalize({ mode: 'x' }).mode === 'embedded' && P.normalize({ mode: 'chrome' }).mode === 'chrome' && P.normalize({ mode: 'integrated' }).mode === 'embedded');
 t('choix du navigateur : auto / chrome / edge / brave / custom, sinon auto', ['auto', 'chrome', 'edge', 'brave', 'custom'].every(b => P.normalize({ browser: b }).browser === b) && P.normalize({ browser: 'firefox' }).browser === 'auto' && P.normalize({ browser: 5 }).browser === 'auto');
@@ -33,8 +33,9 @@ t('port borne', P.normalize({ port: 80 }).port === 1024 && P.normalize({ port: 7
 t('chemin navigateur nettoye', P.normalize({ browserPath: ' "C:\\x\\chrome.exe"\n ' }).browserPath === 'C:\\x\\chrome.exe');
 
 // ---- vitesse : memes facteurs et noms que l'APK
-t('facteurs APK', [1, 2, 3, 4, 5].map(P.speedFactor).join() === '0.65,1,1.5,2.2,3');
-t('noms APK', [1, 2, 3, 4, 5].map(P.speedName).join() === 'Prudent,Normal,Rapide,Turbo,Ultra Pro');
+t('facteurs', [1, 2, 3, 4, 5, 6].map(P.speedFactor).join() === '0.65,1,1.5,2.2,3,9');
+t('noms', [1, 2, 3, 4, 5, 6].map(P.speedName).join() === 'Prudent,Normal,Rapide,Turbo,Ultra Pro,\u00c9clair \u00d73');
+t('Éclair ×3 = 3 fois Ultra Pro', Math.abs(P.speedFactor(6) / P.speedFactor(5) - 3) < 1e-9 && P.speedMult(6) < P.speedMult(5), [P.speedMult(5), P.speedMult(6)]);
 t('multiplicateur de delai Normal = 1', P.speedMult(2) === 1);
 t('Ultra Pro plus rapide que Prudent', P.speedMult(5) < P.speedMult(2) && P.speedMult(2) < P.speedMult(1), [P.speedMult(1), P.speedMult(5)]);
 t('Ultra Pro ~ 0.33', Math.abs(P.speedMult(5) - 0.33) < 0.01, P.speedMult(5));
@@ -45,7 +46,11 @@ t('botOptions follow/like', bo.follow === true && bo.like === false);
 t('botOptions ecarts', bo.minGap === 5 && bo.maxGap === 9 && bo.pauseEvery === 10 && bo.pauseMin === 20 && bo.pauseMax === 30);
 t('botOptions limite + deja fait', bo.maxPerDay === 50 && bo.dayDone === 7);
 t('botOptions vitesse', Math.abs(bo.speed - 0.45) < 0.01, bo.speed);
-t('reseau Instagram coupe -> rien a faire', (function () { const o = P.botOptions({ netIg: false }); return !o.follow && !o.like; })());
+t('TikTok active par defaut (0.5.2)', P.defaults ? P.defaults().netTt === true : P.normalize({}).netTt === true);
+t('TikTok seul : suivre + j’aime actifs, Instagram coupe', (function () { const o = P.botOptions({ netIg: false, netTt: true }); return o.follow && o.like && o.netTt === true && o.netIg === false; })());
+t('Instagram seul : TikTok coupe', (function () { const o = P.botOptions({ netIg: true, netTt: false }); return o.follow && o.netIg === true && o.netTt === false; })());
+t('netTt non booleen -> defaut', P.normalize({ netTt: 'x' }).netTt === true);
+t('reseau Instagram coupe -> rien a faire', (function () { const o = P.botOptions({ netIg: false, netTt: false }); return !o.follow && !o.like; })());
 
 // ---- stockage
 const ms = new P.MemStorage();
@@ -92,9 +97,11 @@ t('purge a 60 jours', n <= 60, n);
 // ---- migration : reglages d'avant le navigateur integre (sans « rev ») -> integre une fois, puis le choix de l'utilisateur est respecte
 (function () {
   const m = new P.MemStorage(); m.setItem('prbot-prefs-v2', JSON.stringify({ speed: 4, mode: 'chrome' }));
-  const a = new P.Store(m); t('anciens reglages : mode chrome -> integre (une fois), le reste conserve', a.all().mode === 'embedded' && a.all().speed === 4, a.all().mode);
+  const a = new P.Store(m); t('anciens reglages : mode chrome -> integre (une fois), le reste conserve', a.all().mode === 'embedded' && a.all().speed === 6 && a.all().dataSaver === true, a.all().mode);
   a.set({ mode: 'chrome', browser: 'edge' });
-  const b = new P.Store(m); t('puis le choix « Chrome / Edge » de l\'utilisateur est conserve', b.all().mode === 'chrome' && b.all().browser === 'edge' && b.all().rev === 3, b.all());
+  const b = new P.Store(m); t('puis le choix « Chrome / Edge » de l\'utilisateur est conserve', b.all().mode === 'chrome' && b.all().browser === 'edge' && b.all().rev === 4, b.all());
+  b.set({ speed: 3 }); const c = new P.Store(m); t('0.5.2 : la vitesse choisie ensuite est respectee (Éclair n\'est force qu\'une fois)', c.all().speed === 3 && c.all().rev === 4, c.all().speed);
+  c.set({ dataSaver: false }); t('economiseur de donnees : reglable', new P.Store(m).all().dataSaver === false);
 })();
 
 // ---- site de chaque navigateur
@@ -105,5 +112,21 @@ t("botOptions turbo : nom, adresse, hote", bTb.siteName === "TurboAbonnés" && b
 t('botOptions par defaut : PR.SOCIAL', bp.siteName === 'PR.SOCIAL' && bp.prUrl === 'https://pr.social/tasks' && bp.prHost === 'pr.social');
 t('fenêtre privée : false par défaut, true seulement si vrai booléen', P.defaults ? true : true, 0); t('priv : normalisation', P.normalize({}).priv === false && P.normalize({ priv: true }).priv === true && P.normalize({ priv: 'true' }).priv === false && P.normalize({ priv: 1 }).priv === false);
 { const m = new P.MemStorage(), s1 = new P.Store(m); s1.set({ site: 'turbo' }); t('le site est memorise', new P.Store(m).all().site === 'turbo'); }
+t('defaut maxPerHour 0 (illimité)', P.defaults ? P.defaults.maxPerHour === 0 : P.normalize({}).maxPerHour === 0);
+t('maxPerHour bornes 0..10000', P.normalize({ maxPerHour: 50 }).maxPerHour === 50 && P.normalize({ maxPerHour: -3 }).maxPerHour === 0 && P.normalize({ maxPerHour: 99999 }).maxPerHour === 10000 && P.normalize({ maxPerHour: 'abc' }).maxPerHour === 0);
+t('botOptions transmet maxPerHour', P.botOptions({ maxPerHour: 50 }, 0).maxPerHour === 50);
+{ const m = new P.MemStorage(); let T = 10000000000; const st = new P.Stats(m, () => T, 'x-');
+  st.done(1); T += 600000; st.done(2); T += 600000; st.done(1);
+  t('Stats : 3 validations sur l’heure mémorisées', st.hourStamps().length === 3);
+  T += 2900000; t('Stats : la plus ancienne sort de la fenêtre (> 60 min)', st.hourStamps().length === 2, st.hourStamps().length);
+  t('Stats : la persistance survit à un nouvel objet (arrêt / redémarrage)', new P.Stats(m, () => T, 'x-').hourStamps().length === 2);
+  t('Stats : un autre navigateur (autre préfixe) a son propre compteur', new P.Stats(m, () => T, 'y-').hourStamps().length === 0); }
+{ const R = require('../core/rules.js'), T = 10000000000, M = 60000, st = [T - 50 * M, T - 40 * M, T - 10 * M];
+  t('rules : 3 validations / limite 3 → attente 10 min', R.hourWaitMs(st, 3, T) === 10 * M);
+  t('rules : 3 validations / limite 4 → pas d’attente', R.hourWaitMs(st, 4, T) === 0);
+  t('rules : limite 0 = illimité', R.hourWaitMs(st, 0, T) === 0);
+  t('rules : 3 / limite 2 → 20 min (2 places à libérer)', R.hourWaitMs(st, 2, T) === 20 * M);
+  t('rules : > 60 min et dates futures ignorées', R.hourCount([T - 61 * M, T - 59 * M, T + 3600000 * 5], T) === 1);
+  t('rules : horloge', R.clockText(725000) === '12 min 05 s' && R.clockText(45000) === '45 s'); }
 console.log('prefs : ' + ok + ' ok / ' + ko + ' echec');
 process.exit(ko ? 1 : 0);

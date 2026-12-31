@@ -190,10 +190,17 @@ class LicenseManager {
   _seed() {
     if (this.o.seed) return this.o.seed;
     if (this._seedCache) return this._seedCache;
-    let s = machineSeed(); if (!s) {                                 // repli : identifiant aleatoire memorise
-      const f = path.join(this.o.dir, 'device.json');
-      try { s = JSON.parse(fs.readFileSync(f, 'utf8')).id; } catch (e) { /* nouveau */ }
-      if (!s) { s = 'pc-rand:' + crypto.randomUUID(); try { fs.mkdirSync(this.o.dir, { recursive: true }); fs.writeFileSync(f, JSON.stringify({ id: s })); } catch (e) { /* ignore */ } }
+    // v0.5.2 : l'identifiant de la machine est MEMORISE des qu'il a ete lu une fois. Avant, si la lecture du registre Windows (« reg query ») echouait ou depassait 4 s a un demarrage,
+    // le code appareil changeait, le sceau du fichier ne correspondait plus et le jeton « disparaissait » (jeton requis a chaque redemarrage).
+    const f = path.join(this.o.dir, 'device.json');
+    let saved = null; try { saved = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* nouveau */ }
+    const save = (id, kind) => { try { fs.mkdirSync(this.o.dir, { recursive: true }); this._writeAtomic(f, JSON.stringify({ id, kind })); } catch (e) { /* ignore */ } };
+    let s = (this.o.machineSeed || machineSeed)();
+    if (s) { if (!saved || saved.id !== s || saved.kind !== 'machine') { if (!saved || saved.kind !== 'machine') save(s, 'machine'); } }       // 1re lecture reussie : memorisee (une lecture differente plus tard ne change rien : la memorisee gagne)
+    if (saved && saved.kind === 'machine' && saved.id) s = saved.id;           // l'identifiant machine memorise a la priorite : il ne change plus jamais
+    if (!s) {                                                                  // pas d'identifiant machine : identifiant aleatoire memorise
+      s = saved && saved.id ? saved.id : '';
+      if (!s) { s = 'pc-rand:' + crypto.randomUUID(); save(s, 'rand'); }
     }
     this._seedCache = s; return s;
   }
@@ -203,16 +210,32 @@ class LicenseManager {
 
   _seal(v) { return crypto.createHmac('sha256', SALT + '|' + this.deviceCode()).update(v.exp + '|' + v.act + '|' + v.last + '|' + v.used + (v.net ? '|net' + v.net : '')).digest('hex'); }
   _file() { return path.join(this.o.dir, this.o.file); }
-  _load() {
-    let raw; try { raw = JSON.parse(fs.readFileSync(this._file(), 'utf8')); } catch (e) { return null; }
+  /** Ecriture ATOMIQUE (fichier temporaire puis renommage) : un arret brutal (Gestionnaire des taches, coupure, redemarrage de Windows) ne laisse jamais un fichier a moitie ecrit. */
+  _writeAtomic(file, text) {
+    const tmp = file + '.tmp';
+    try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); }
+    catch (e) { try { fs.writeFileSync(file, text); } catch (e2) { throw e2; } try { fs.unlinkSync(tmp); } catch (e3) { /* ignore */ } }
+  }
+  _read(file) {
+    let raw; try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; }
     if (!raw || typeof raw !== 'object') return null;
     const v = { exp: +raw.exp || 0, act: +raw.act || 0, last: +raw.last || 0, net: +raw.net || 0, used: String(raw.used || '') };
     return { v, tampered: raw.mac !== this._seal(v) };
   }
+  /** Fichier principal, puis copie de secours (« .bak ») s'il est illisible ou ne correspond plus. */
+  _load() {
+    const a = this._read(this._file());
+    if (!a && !fs.existsSync(this._file())) return null;     // pas de fichier = pas de licence (la copie de secours ne sert qu'apres un fichier ABIME)
+    if (a) return a;                                      // lisible : valide, ou modifie a la main (alors « altere » : pas de retour a la copie de secours)
+    const b = this._read(this._file() + '.bak');          // illisible (tronque / vide apres un arret brutal) : copie de secours
+    return b && !b.tampered ? b : null;
+  }
   _save(v) {
     fs.mkdirSync(this.o.dir, { recursive: true });
-    fs.writeFileSync(this._file(), JSON.stringify({ exp: v.exp, act: v.act, last: v.last, net: v.net, used: v.used, mac: this._seal(v) }));
-    this.cache = null;
+    const text = JSON.stringify({ exp: v.exp, act: v.act, last: v.last, net: v.net, used: v.used, mac: this._seal(v) });
+    this._writeAtomic(this._file(), text);
+    try { this._writeAtomic(this._file() + '.bak', text); } catch (e) { /* la copie de secours est facultative */ }
+    this.cache = null; this.savedLast = v.last;
   }
 
   /** NONE / ACTIVE / EXPIRED / CLOCK / NO_KEY / TAMPERED. Fait avancer « last » (anti-recul d'horloge). */
@@ -220,7 +243,8 @@ class LicenseManager {
     if (!this.publicKey()) return NO_KEY;
     const s = this._load(); if (!s) return NONE; if (s.tampered) return TAMPERED;
     const before = s.v.last, st = L.status(s.v, this.o.now(), this.o.clockFloor);
-    if (s.v.last !== before) { try { this._save(s.v); } catch (e) { /* ignore */ } }
+    // « last » (anti-recul d'horloge) n'est ecrit que s'il a avance d'au moins 60 s (avant : une ecriture a CHAQUE appel = fichier souvent en cours d'ecriture au moment d'un arret brutal)
+    if (s.v.last !== before && (!(this.savedLast >= 0) || s.v.last - this.savedLast >= 60000 || st !== ACTIVE)) { try { this._save(s.v); } catch (e) { /* ignore */ } }
     return st;
   }
   expiresAt() { const s = this._load(); return s && !s.tampered ? s.v.exp : 0; }

@@ -95,8 +95,8 @@
   Array.prototype.forEach.call(document.querySelectorAll('#sSkin button'), function (b) { b.onclick = function () { skinStore().set({ skin: b.getAttribute('data-skin') }); applySkin(); }; });
 
   // ================================================================ réglages (mêmes que l'APK ; propres à chaque navigateur)
-  var NUM = { sMinGap: 'minGap', sMaxGap: 'maxGap', sPauseEvery: 'pauseEvery', sPauseMin: 'pauseMin', sPauseMax: 'pauseMax', sMaxDay: 'maxPerDay', sPort: 'port' };
-  var CHK = { sNetIg: 'netIg', sKindFollow: 'kindFollow', sKindLike: 'kindLike', sCursor: 'cursor', sPreview: 'preview', sNotif: 'notif', sTest: 'testMode', rkFollow: 'kindFollow', rkLike: 'kindLike' };
+  var NUM = { sMinGap: 'minGap', sMaxGap: 'maxGap', sPauseEvery: 'pauseEvery', sPauseMin: 'pauseMin', sPauseMax: 'pauseMax', sMaxDay: 'maxPerDay', sMaxHour: 'maxPerHour', sPort: 'port' };
+  var CHK = { sNetIg: 'netIg', sNetTt: 'netTt', rkTt: 'netTt', sKindFollow: 'kindFollow', sKindLike: 'kindLike', sCursor: 'cursor', sPreview: 'preview', sNotif: 'notif', sSaver: 'dataSaver', sTest: 'testMode', rkFollow: 'kindFollow', rkLike: 'kindLike' };
 
   function fillSettings() {
     var p = P(), id;
@@ -154,12 +154,12 @@
   // ---- bouton rotatif de vitesse
   function renderKnob() {
     var l = P().speed, k = $('kSpeed');
-    k.firstElementChild.style.setProperty('--a', (-120 + (l - 1) * 60) + 'deg');
+    k.firstElementChild.style.setProperty('--a', (-120 + (l - 1) * 48) + 'deg');
     k.setAttribute('aria-valuenow', l); k.setAttribute('aria-valuetext', Pf.speedName(l));
     $('kName').textContent = Pf.speedName(l); $('kFactor').textContent = '×' + String(Pf.speedFactor(l).toFixed(2)).replace(/0$/, '').replace('.', ',');
     Array.prototype.forEach.call($('lvls').children, function (b, i) { b.classList.toggle('on', i + 1 === l); });
   }
-  function setSpeed(v) { v = Math.max(1, Math.min(5, v)); if (v !== P().speed) onSetting({ speed: v }); }
+  function setSpeed(v) { v = Math.max(1, Math.min(6, v)); if (v !== P().speed) onSetting({ speed: v }); }
   (function knob() {
     var k = $('kSpeed'), lv = $('lvls'), drag = false, y0 = 0, l0 = 2;
     Pf.SPEED_NAMES.forEach(function (n, i) { var b = document.createElement('button'); b.textContent = n; b.onclick = function () { setSpeed(i + 1); }; lv.appendChild(b); });
@@ -169,7 +169,7 @@
     k.addEventListener('wheel', function (e) { e.preventDefault(); setSpeed(P().speed + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
     k.addEventListener('keydown', function (e) {
       var m = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 };
-      if (m[e.key]) { e.preventDefault(); setSpeed(P().speed + m[e.key]); } else if (e.key === 'Home') setSpeed(1); else if (e.key === 'End') setSpeed(5);
+      if (m[e.key]) { e.preventDefault(); setSpeed(P().speed + m[e.key]); } else if (e.key === 'Home') setSpeed(1); else if (e.key === 'End') setSpeed(6);
     });
   })();
 
@@ -196,7 +196,7 @@
     var inst = I(), p = inst.P(), n = inst.stats.doneToday();
     $('lcdDay').textContent = p.maxPerDay > 0 ? n + ' / ' + p.maxPerDay : String(n);
     var goal = p.maxPerDay > 0 ? p.maxPerDay : 50, t7 = inst.stats.total7()[0];
-    $('gGoal').textContent = 'objectif du jour : ' + n + ' / ' + goal;
+    $('gGoal').textContent = 'objectif du jour : ' + n + ' / ' + goal + (p.maxPerHour > 0 ? ' · dernière heure : ' + window.PRRules.hourCount(inst.stats.hourStamps(), Date.now()) + ' / ' + p.maxPerHour : '');
     $('gLevel').textContent = 1 + Math.floor(t7 / 25); $('gXp').style.width = Math.round((t7 % 25) / 25 * 100) + '%';
   }
   /** Mise à jour d'un robot (n'importe quel navigateur) : statistiques de CE navigateur ; l'écran seulement si c'est le navigateur affiché. */
@@ -245,21 +245,21 @@
   function ioFor(id) {            // contrat « io » de core/chrome-adapter.js, lié à CE navigateur
     var c = api.chrome.io;
     return { send: function (t, m, p, x) { return c.send(id, t, m, p, x); }, probe: function (t) { return c.probe(id, t); }, activate: function (t) { return c.activate(id, t); },
-      takeNewWindows: function () { return c.takeNewWindows(id); }, setCapture: function (o) { return c.setCapture(id, o); }, tabUrl: function (t) { return c.tabUrl(id, t); }, readClipboard: function () { return c.readClipboard(); } };
+      takeNewWindows: function () { return c.takeNewWindows(id); }, setCapture: function (o) { return c.setCapture(id, o); }, setSaver: function (o) { return c.setSaver ? c.setSaver(id, o) : Promise.resolve(true); }, tabUrl: function (t) { return c.tabUrl(id, t); }, readClipboard: function () { return c.readClipboard(); } };
   }
   async function start(inst) {
     inst = inst || I();
     if (inst.starting || runningOf(inst)) return;
     var p = inst.P();
-    if (!p.netIg || (!p.kindFollow && !p.kindLike)) { if (isSel(inst)) $('lcdStatus').textContent = 'Cochez au moins « Abonnement » ou « J\'aime »'; return; }
+    if ((!p.netIg && !p.netTt) || (!p.kindFollow && !p.kindLike)) { if (isSel(inst)) $('lcdStatus').textContent = 'Cochez au moins « Abonnement » ou « J\'aime »'; return; }
     inst.starting = true; if (isSel(inst)) $('bStart').disabled = true;
     try {
       var li = await refreshLicense();
       if (!li || !li.active) { showView('license'); say('tokenMsg', li ? li.text : 'Jeton indisponible', 'bad'); return; }
       if (!api) { if (isSel(inst)) $('lcdStatus').textContent = 'Fonction disponible seulement dans l’application'; return; }
       if (!inst.chromeSt || !inst.chromeSt.connected) { await openBrowser(inst, true); }
-      inst.adapter = new window.ChromeAdapter(ioFor(inst.id), { cursor: p.cursor, ui: { show: function (tab) { showStage(inst, tab); } } });
-      var o = Pf.botOptions(p, inst.stats.doneToday());
+      inst.adapter = new window.ChromeAdapter(ioFor(inst.id), { cursor: p.cursor, saver: p.dataSaver, ui: { show: function (tab) { showStage(inst, tab); } } });
+      var o = Pf.botOptions(p, inst.stats.doneToday()); o.hourSeed = inst.stats.hourStamps();
       inst.bot = new window.PRBot.Bot(inst.adapter, Object.assign(o, { testMode: p.testMode, onUpdate: function (st) { onBotUpdate(inst, st); }, onTaskDone: function (t) { onTaskDone(inst, t); } }, testOpts(inst)));   // testOpts : reserve aux tests (faux sites)
       inst.lastCounts = { c: 0, s: 0 }; inst.lastLogLen = 0;
       if (isSel(inst)) showView('bot');
@@ -641,7 +641,8 @@
     if (cf) return ['warn', 'Vérification Cloudflare : validez-la dans la page'];
     if (/\/(login|signin|connexion|accounts\/login)/i.test(t.url || '')) return ['warn', 'Connexion à faire dans la page'];
     var T = testOpts(inst);
-    if ((t.url || '').indexOf(k === 'pr' ? (T.prHost || siteOf(inst).host) : (T.igHost || 'instagram.com')) < 0) return ['warn', 'Page : ' + (t.url || 'vide').slice(0, 40)];
+    var hosts = k === 'pr' ? [T.prHost || siteOf(inst).host] : T.igHost ? [T.igHost, T.ttHost].filter(Boolean) : ['instagram.com', 'tiktok.com'];
+    if (!hosts.some(function (h) { return (t.url || '').indexOf(h) >= 0; })) return ['warn', 'Page : ' + (t.url || 'vide').slice(0, 40)];
     return ['ok', 'Page ouverte'];
   }
   function setPrep(id, s, text) { var li = $(id); li.firstElementChild.setAttribute('data-s', s); li.lastElementChild.textContent = text || ''; }

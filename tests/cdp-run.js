@@ -184,6 +184,20 @@ const NARROW = { width: 900, height: 600 }, WIDE = { width: 1366, height: 768 };
     forbidden(m);
   } });
 
+  {
+    const done = []; let bot1 = null;
+    await scenario('Limite par heure : 2 par heure → pause, puis reprise automatique (3 tâches)', { view: NARROW, cursor: false, clock: 200, limit: 200000, bot: { maxPerHour: 2, maxTasks: 3, onTaskDone: () => done.push(bot1.now()) }, during({ bot }) { bot1 = bot; }, check({ m, bot }) {
+      ck('3 tâches faites au total', bot.stats.done === 3, 'faites=' + bot.stats.done);
+      const j = bot.journal.join('\n');
+      ck('journal : limite par heure atteinte (2/2) puis reprise', j.indexOf('Limite par heure atteinte (2/2)') >= 0 && j.indexOf('une place s’est libérée') >= 0, j.slice(-400));
+      ck('la 3e tâche n’est validée qu’après ≥ 1 h (virtuelle) depuis la 1re (' + Math.round(((done[2] || 0) - (done[0] || 0)) / 60000) + ' min)', done.length === 3 && done[2] - done[0] >= 3600000);
+      ck('la 2e tâche suit la 1re sans attendre 1 h', done.length >= 2 && done[1] - done[0] < 600000);
+      forbidden(m);
+    } });
+  }
+  await scenario('Limite par heure à 0 (illimité) : aucune pause', { view: NARROW, cursor: false, bot: { maxPerHour: 0, maxTasks: 3 }, check({ m, bot }) {
+    ck('3 tâches, jamais de « Limite par heure »', bot.stats.done === 3 && bot.journal.join('\n').indexOf('Limite par heure') < 0, 'faites=' + bot.stats.done);
+  } });
   await scenario('Mode test : le bot va jusqu\u2019à « Vérifier » mais ne le touche pas', { view: NARROW, cursor: false, bot: { testMode: true }, check({ m, bot }) {
     ck('arrêt avec le message « Mode test »', !bot.running && bot.status.indexOf('Mode test') >= 0, bot.status);
     ck('l\u2019action Instagram a bien eu lieu (suivi ou aimé)', m.count('follow') + m.count('like') === 1, m.count('follow') + '/' + m.count('like'));

@@ -46,7 +46,7 @@ function makeElectron(browser, legacy) {
     setBounds(b) { this.bounds = b; this._viewport(); }
   }
   const win = { children: [], isDestroyed: () => false, contentView: { addChildView(v) { win.children.push(v); }, removeChildView(v) { win.children = win.children.filter(x => x !== v); } } };
-  const makeSession = () => ({ fromPartition: p => log.ses[p] || (log.ses[p] = { calls: [], cookieList: [], setPermissionRequestHandler(f) { log.perms++; this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p,
+  const makeSession = () => ({ fromPartition: p => log.ses[p] || (log.ses[p] = { calls: [], cookieList: [], webRequest: { onBeforeRequest(_f, cb) { log.ses[p].wr = cb; } }, setPermissionRequestHandler(f) { log.perms++; this.perm = f; }, setPermissionCheckHandler() {}, on() {}, p,
     async clearCache() { this.calls.push(['cache']); }, async clearStorageData(o) { this.calls.push(['storage', o ? o.origin || '?' : 'all']); },
     cookies: { get: async () => log.ses[p].cookieList, remove: async (u, n) => { log.ses[p].calls.push(['cookie', u, n]); } } }) });
   const session = makeSession();

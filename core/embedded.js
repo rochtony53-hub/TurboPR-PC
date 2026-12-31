@@ -13,6 +13,7 @@
 'use strict';
 const { EventEmitter } = require('events');
 const PROBE_JS = require('./pagescript.js').probe;
+const DS = require('./datasaver.js');
 
 const OFF = 100000;                                   // une vue non affichee est posee tres loin a droite : elle reste « visible » pour Chromium (aucun gel des minuteurs)
 const KEYS = { pr: 'PR.SOCIAL', ig: 'Instagram' };
@@ -20,13 +21,13 @@ const KEYS = { pr: 'PR.SOCIAL', ig: 'Instagram' };
 /** « Fenetre virtuelle » : le site est toujours dessine comme sur un ecran d'au moins VIRT_W × VIRT_H pixels (mise en page LARGE : menu a gauche, liste, panneau de la tache,
  *  pagination visibles), puis REDUIT (zoom du navigateur) pour tenir dans la case, grande ou petite : on voit le site entier, avec un curseur proportionnellement petit.
  *  Les coordonnees des clics du robot sont des pixels CSS : elles restent justes quand le zoom change (verifie sur un vrai Chromium). */
-const VIRT_W = 1100, VIRT_H = 560, ZMIN = 0.3;
+const VIRT_W = 1366, VIRT_H = 800, ZMIN = 0.3;       // 0.5.2 : 1100×560 -> 1366×800 (petite case / plusieurs navigateurs : le lien, « Commencer » et la liste restent visibles sans defiler)
 function fitZoom(w, h) {
   if (!isFinite(w) || !isFinite(h) || w <= 0 || h <= 0) return 1;
   let z = Math.min(1, w / VIRT_W, h / VIRT_H);
   if (z > 0.97) return 1;
   z = Math.max(ZMIN, z);
-  return Math.floor(z * 1000 + 1e-9) / 1000; // arrondi vers le bas : la page voit toujours AU MOINS 1100×560
+  return Math.floor(z * 1000 + 1e-9) / 1000; // arrondi vers le bas : la page voit toujours AU MOINS 1366×800
 }
 
 class EmbeddedManager extends EventEmitter {
@@ -36,7 +37,7 @@ class EmbeddedManager extends EventEmitter {
     this.o = Object.assign({ prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', prMatch: 'pr.social', igMatch: 'instagram.com',
       parts: { pr: 'persist:prsocial', ig: 'persist:instagram' }, log: () => {}, gate: null, getWindow: () => null, version: '' }, opt || {});
     this.views = { pr: null, ig: null }; this.dbg = { pr: false, ig: false }; this.active = 'pr'; this.rect = null; this.shown = false;
-    this.capture = false; this.newWins = []; this.lastError = ''; this.created = false; this.zoomNow = { pr: 0, ig: 0 };
+    this.saver = false; this.capture = false; this.newWins = []; this.lastError = ''; this.created = false; this.zoomNow = { pr: 0, ig: 0 };
   }
   log(m) { try { this.o.log(m); } catch (e) { /* ignore */ } }
   _win() { const w = this.o.getWindow(); return w && !(w.isDestroyed && w.isDestroyed()) ? w : null; }
@@ -63,6 +64,13 @@ class EmbeddedManager extends EventEmitter {
         if (ses) {
           if (ses.setPermissionRequestHandler) ses.setPermissionRequestHandler((_w, _p, cb) => cb(false));        // camera, micro, notifications, localisation : refuses
           if (ses.setPermissionCheckHandler) ses.setPermissionCheckHandler(() => false);
+          if (ses.webRequest && ses.webRequest.onBeforeRequest) {          // economiseur de donnees : actif seulement pendant que le robot travaille (this.saver)
+            ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (d, cb) => {
+              let cancel = false;
+              try { if (this.saver) { const wc = this._wc(k); cancel = DS.shouldBlock(d.url, d.resourceType, k === 'ig', wc ? wc.getURL() : ''); } } catch (x) { cancel = false; }
+              cb({ cancel });
+            });
+          }
           if (ses.on) ses.on('will-download', (e, item) => { try { e.preventDefault(); if (item && item.cancel) item.cancel(); } catch (x) { /* ignore */ } });
         }
       } catch (e) { /* ignore */ }
@@ -156,6 +164,8 @@ class EmbeddedManager extends EventEmitter {
 
   // ------------------------------------------------------------ contrat de ChromeManager
   setCapture(on) { this.capture = !!on; if (!on) this.newWins = []; }
+  /** Economiseur de donnees (images Instagram + videos coupees tant que le robot travaille). */
+  async setSaver(on) { this.saver = !!on; if (on) this.log('Économiseur de données : images Instagram et vidéos coupées'); }
   async takeNewWindows() { const out = this.newWins.filter(u => u && u !== 'about:blank'); this.newWins = []; return out; }
 
   /** Commande CDP sur la vue 'pr' ou 'ig'. Refusee (hors Target/Browser) si le jeton n'est pas actif. */

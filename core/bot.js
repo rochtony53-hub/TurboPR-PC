@@ -101,7 +101,7 @@
       var kind = tkind || ckind;
       var conflict = !!(tkind && ckind && tkind !== ckind);
       var net = title ? R.titleNet(title.n) : '';
-      if (!net) { var ln = pItems.filter(function (i) { return R.isLinkText(i.n); })[0]; if (ln && ln.n.indexOf('instagram.com') >= 0) net = 'instagram'; }
+      if (!net) { var ln = pItems.filter(function (i) { return R.isLinkText(i.n); })[0]; if (ln && ln.n.indexOf('instagram.com') >= 0) net = 'instagram'; else if (ln && ln.n.indexOf('tiktok.com') >= 0) net = 'tiktok'; }
       var link = pick(pItems, R.isLinkText);
       A.panel = {
         title: title ? title.n : '', kind: kind, net: net, handle: handle, noCap: noCap,
@@ -172,21 +172,21 @@
   function Bot(adapter, opts) {
     this.a = adapter;
     this.o = Object.assign({
-      follow: true, like: true, speed: 1, maxTasks: 0, prUrl: 'https://pr.social/tasks', prHost: 'pr.social', igHost: 'instagram.com',
+      follow: true, like: true, speed: 1, maxTasks: 0, prUrl: 'https://pr.social/tasks', prHost: 'pr.social', igHost: 'instagram.com', ttHost: 'tiktok.com', netIg: true, netTt: false,
       siteName: 'PR.SOCIAL', verifyRetries: 4, igTimeout: 30000, rnd: Math.random, onUpdate: null,
       // reglages « comme l'APK » (0 = desactive ; l'interface fournit les valeurs par defaut de l'APK : 3-6 s, pause 60-120 s toutes les 40 taches)
-      minGap: 0, maxGap: 0, pauseEvery: 0, pauseMin: 60, pauseMax: 120, maxPerDay: 0, dayDone: 0, onTaskDone: null, cfStopMin: 20, testMode: false
+      minGap: 0, maxGap: 0, pauseEvery: 0, pauseMin: 60, pauseMax: 120, maxPerDay: 0, maxPerHour: 0, hourSeed: null, dayDone: 0, onTaskDone: null, cfStopMin: 20, testMode: false
     }, opts || {});
     this.running = false; this.paused = false;
     this.stats = { done: 0, cancelled: 0, skipped: 0, errors: 0, passes: 0 };
     this.stage = 'pr'; this.phase = 0; this.status = 'Prêt';
-    this.task = null; this.ig = null; this.skip = new Set(); this.clicks = {};
+    this.task = null; this.ig = null; this.skip = new Set(); this.doneKeys = {}; this.contBlockUntil = 0; this.clicks = {};
     this.journal = []; this.errRun = 0; this.unknownTicks = 0; this.gotoAt = 0; this.blank = 0;
     this.pass = { scrolls: 0, pages: 0, netTried: false }; this.needTop = false; this.lastRow = null; this.modalCloses = 0;
     this.sigSame = 0; this.lastSig = ''; this.pagerAt = 0; this.adoptLogged = false; this.nav = null; this.needRefresh = false; this.gagnerTries = 0; this.gagnerAt = 0; this.wayIdx = 0; this.lit = null;
     this.ownHandles = {};
     this.hold = {}; this.vblk = null; this.so = { n: 0, at: 0 }; this.coolUntil = 0; this.coolN = 0; this.coolWhy = '';
-    this.sessionDone = 0; this.dayDone = this.o.dayDone | 0; this.gapUntil = 0; this.gapLong = false; this.cfKind = ''; this.cfSince = 0; this.cfLog = 0;
+    this.hourLog = (this.o.hourSeed || []).slice(); this.hourPaused = false; this.sessionDone = 0; this.dayDone = this.o.dayDone | 0; this.gapUntil = 0; this.gapLong = false; this.cfKind = ''; this.cfSince = 0; this.cfLog = 0;
   }
   var P = Bot.prototype;
 
@@ -210,9 +210,9 @@
       task: this.task ? { kind: this.task.kind, handle: this.task.handle, net: this.task.net } : null, journal: this.journal.slice(-200),
       cf: this.cfKind, sessionDone: this.sessionDone, dayDone: this.dayDone, gapLeft: Math.max(0, this.gapUntil - this.now()), gapLong: this.gapLong };
   };
-  P.delay = function (ms) { return Math.max(ms >= 500 ? 220 : 30, Math.round(ms * this.o.speed * (0.85 + this.o.rnd() * 0.3))); };
+  P.delay = function (ms) { var fast = this.o.speed <= 0.12; return Math.max(ms >= 500 ? (fast ? 150 : 220) : (fast ? 20 : 30), Math.round(ms * this.o.speed * (0.85 + this.o.rnd() * 0.3))); };
   /** Attente de « stabilisation » d'une page (profil / publication Instagram) : suit la vitesse choisie, jamais moins de 0,7 s. */
-  P.settle = function (ms) { return Math.max(700, Math.round(ms * Math.min(1, this.o.speed))); };
+  P.settle = function (ms) { return Math.max(this.o.speed <= 0.12 ? 350 : 700, Math.round(ms * Math.min(1, this.o.speed))); };
   P.sleep = async function (ms) {
     var left = ms;
     while (left > 0 && this.running) { var d = Math.min(left, 250); await this.a.sleep(d); left -= d; }
@@ -222,6 +222,15 @@
   P.resume = function () { this.paused = false; this.setStatus('Reprise…'); };
   P.isPr = function (u) { return String(u).indexOf(this.o.prHost) >= 0; };
   P.isIg = function (u) { return String(u).indexOf(this.o.igHost) >= 0; };
+  P.isTt = function (u) { return String(u).indexOf(this.o.ttHost) >= 0; };
+  /** Reseau d'une adresse (« instagram », « tiktok » ou « »), les hotes pouvant etre remplaces (tests). */
+  P.netOf = function (u) { return this.isIg(u) ? 'instagram' : this.isTt(u) ? 'tiktok' : R.netOfUrl(u); };
+  /** Reseau accepte maintenant ? (TikTok est mis de cote quelques minutes quand le compte n'est pas connecte) */
+  P.netOn = function (net) {
+    if (net === 'instagram') return this.o.netIg !== false;
+    if (net === 'tiktok') return !!this.o.netTt && (this.ttBlockUntil || 0) <= this.now();
+    return false;
+  };
 
   P.run = async function () {
     this.running = true; this.log('Démarrage du bot ' + this.site());
@@ -261,7 +270,18 @@
   P.cfClear = function () { if (this.cfKind) { this.cfKind = ''; this.log('Cloudflare : vérification passée, le bot reprend'); this.emit(); } };
 
   /** Ecart entre deux taches (reglages « écart min / max » et « pause toutes les N tâches »). */
+  /** Tâche deja faite (memoire de 20 min) : le robot ne la refait JAMAIS (ligne, bandeau « Continuer » ou fenetre qui la montre encore). */
+  P.isDone = function (key, now) {
+    if (!key) return false;
+    var parts = String(key).split('|'), dk = this.doneKeys;
+    if (parts[2]) { var at = dk[key]; return !!at && now - at < 20 * 60000; }        // avec @pseudo : correspondance exacte (20 min)
+    var pre = parts[0] + '|' + parts[1] + '|';                                       // fenetre sans @pseudo : meme reseau + meme type fait il y a moins de 10 min
+    for (var k in dk) { if (k.indexOf(pre) === 0 && now - dk[k] < 10 * 60000) return true; }
+    return false;
+  };
   P.afterDone = function (t) {
+    if (t && t.key) this.doneKeys[t.key] = this.now();
+    this.hourLog.push(this.now()); if (this.hourLog.length > 5000) this.hourLog = this.hourLog.slice(-2000);
     this.sessionDone++; this.dayDone++; this.coolN = 0; this.vblk = null;
     var o = this.o, now = this.now(), ms = 0;
     if (o.pauseEvery > 0 && this.sessionDone % o.pauseEvery === 0) {
@@ -288,6 +308,15 @@
     for (var i = 0; i < urls.length; i++) { (this.newUrls = this.newUrls || []).push(urls[i]); }
     if (this.o.maxTasks > 0 && this.stats.done >= this.o.maxTasks && !this.task) { this.stop('Objectif atteint : ' + this.stats.done + ' tâche(s)'); return 0; }
     if (this.o.maxPerDay > 0 && this.dayDone >= this.o.maxPerDay && !this.task) { this.stop('Limite quotidienne atteinte (' + this.o.maxPerDay + ')'); return 0; }
+    if (this.o.maxPerHour > 0 && !this.task) {                    // limite « N tâches par heure » : pas de NOUVELLE tâche, reprise automatique quand une place se libère
+      var nh = this.now(), wh = R.hourWaitMs(this.hourLog, this.o.maxPerHour, nh);
+      if (wh > 0) {
+        if (!this.hourPaused) { this.hourPaused = true; this.log('Limite par heure atteinte (' + R.hourCount(this.hourLog, nh) + '/' + this.o.maxPerHour + ') : pause, reprise dans ' + R.clockText(wh)); this.emit(); }
+        this.setStatus('Limite ' + this.o.maxPerHour + ' tâches/heure atteinte : reprise dans ' + R.clockText(wh));
+        return Math.min(wh, 1000);
+      }
+      if (this.hourPaused) { this.hourPaused = false; this.log('Limite par heure : une place s’est libérée, le bot reprend'); this.emit(); }
+    }
     if (this.coolUntil) {                                         // pause automatique (Instagram a limite l'action) : on attend, puis le bot reprend tout seul
       var nc = this.now();
       if (nc < this.coolUntil) {
@@ -337,7 +366,7 @@
     if (!p) return 'fenêtre illisible';
     if (p.haveTaken) return 'tâche déjà prise';
     if (p.conflict) return 'type ambigu';
-    if (p.net !== 'instagram') return 'réseau non géré (' + (p.net || '?') + ')';
+    if (!this.netOn(p.net)) return (p.net === 'tiktok' && this.o.netTt ? 'TikTok non connecté (mis de côté)' : 'réseau non géré (' + (p.net || '?') + ')');
     if (p.kind === 3) return 'commentaire (non géré)';
     if (p.kind === 1 && !o.follow) return 'abonnement désactivé';
     if (p.kind === 2 && !o.like) return "J'aime désactivé";
@@ -346,7 +375,8 @@
     return '';
   };
   P.rowOk = function (r) {
-    if (r.net !== 'instagram' || this.skip.has(r.key) || r.places === 0) return false;
+    if (!this.netOn(r.net) || this.skip.has(r.key) || r.places === 0) return false;
+    if (this.isDone(r.key, this.now())) return false;                                     // tâche deja faite : jamais refaite
     if (this.hold[r.kind] && this.hold[r.kind] > this.now()) return false;                 // type refuse 3 fois (« en cours de vérification ») : de cote quelques minutes
     return (r.kind === 1 && this.o.follow) || (r.kind === 2 && this.o.like);
   };
@@ -448,15 +478,22 @@
         this.task.counted = true; this.stats.done++; this.afterDone(this.task);
         this.log('✔ Tâche vérifiée (le site affiche « Mes tâches », ' + this.stats.done + ')' + (this.task.handle ? ' @' + this.task.handle : '')); this.task = null; this.ig = null;
       } else {
-        if (A.inVerification || now - this.task.lastVerifyAt < 25000) { this.setStatus('Vérification en cours, j’attends…'); return 1500; }
+        if ((A.inVerification && now - this.task.lastVerifyAt < 20000) || now - this.task.lastVerifyAt < 8000) { this.setStatus('Vérification en cours, j’attends…'); return 900; }
         this.task.counted = true; this.stats.done++; this.afterDone(this.task); this.log('✔ Tâche envoyée (sans bouton « suivante », ' + this.stats.done + ')'); this.task = null;
       }
     }
     if (!this.task && !A.openOther && !A.cont) { var gw1 = this.gapWait(now); if (gw1) return gw1; }
 
+    // ---------------- tache VIENT d'etre commencee mais sa fenetre n'est plus la : on attend le bandeau « Continuer » / la fenetre (on n'ouvre JAMAIS une autre ligne entre-temps)
+    var tkh = this.task;
+    if (tkh && tkh.started && !tkh.igDone && !tkh.abort && !tkh.cancelling && !A.start && !A.cont && !A.openOther && now - tkh.startedAt < 45000) {
+      this.setStatus('Tâche commencée : j’attends la fenêtre du lien…');
+      return 500;
+    }
     // ---------------- tache en cours (bandeau « Continuer »)
-    if (A.openOther) { await this.click('pr', A.openOther, 'Une autre tâche est en cours : je l’ouvre'); return 1500; }
-    if (A.cont) { this.setStatus('Tâche en cours : « Continuer »'); await this.click('pr', A.cont, 'Tâche en cours : « Continuer »'); return 1500; }
+    if (this.contBlockUntil > now && !(this.task && this.task.started)) { /* bandeau d'une tâche deja faite : on l'ignore, on actualise la liste */ }
+    else if (A.openOther) { await this.click('pr', A.openOther, 'Une autre tâche est en cours : je l’ouvre'); return 1500; }
+    if (A.cont && !(this.contBlockUntil > now && !(this.task && this.task.started))) { this.setStatus('Tâche en cours : « Continuer »'); await this.click('pr', A.cont, 'Tâche en cours : « Continuer »'); return 1500; }
 
     // ---------------- fenetre de tache : « Commencer »
     if (A.start) {
@@ -536,6 +573,15 @@
   P.stepVerify = async function (A, s, now) {
     var p = A.panel;
     this.vblk = null;                                              // le site a accepte la tache : plus de refus « en cours de vérification » de suite
+    if (!this.task && p && this.isDone(p.key, now)) {                // tâche DEJA FAITE que le site montre encore : on ne rouvre pas Instagram, on la laisse et on actualise la liste
+      var fresh = !this.doneSeen || now - this.doneSeen > 20000;
+      if (fresh) this.log('Tâche déjà faite' + (p.handle ? ' (@' + p.handle + ')' : '') + ' : je ne la refais pas, j’actualise la liste');
+      this.doneSeen = now; this.contBlockUntil = now + 120000;
+      if (p.handle) this.doneKeys[p.key] = now; else { var pre2 = p.net + '|' + p.kind + '|'; for (var k2 in this.doneKeys) if (k2.indexOf(pre2) === 0) this.doneKeys[k2] = now; }
+      if (fresh && A.modal) this.needRefresh = true;
+      if (A.modal) return this.closeSheet(A, s);
+      this.setPhase(0); return this.stepList(A, s, now);
+    }
     if (!this.task) {                                           // tache deja commencee (reprise)
       this.task = this.newTask(p || { kind: 0, net: '', handle: '', key: '' }); this.task.started = true; this.task.adopted = true;
       this.log('Tâche en cours reprise' + (p && p.handle ? ' (@' + p.handle + ')' : ''));
@@ -585,7 +631,7 @@
         for (var j = 0; j < nw.length; j++) this.newUrls.push(nw[j]);
         if (this.newUrls.length) url = this.newUrls[this.newUrls.length - 1];
       }
-      if (!url && !(link.href && this.isIg(link.href))) {                     // le texte ne s'ouvre pas : petite icone « ouvrir ↗ » a cote du lien
+      if (!url && !(link.href && this.netOf(link.href))) {                     // le texte ne s'ouvre pas : petite icone « ouvrir ↗ » a cote du lien
         var band = Math.max(26, link.h);
         var ico = A.on.filter(function (i) {
           return (i.ic || (i.al && /ouvrir|open|nouvel onglet|new tab/.test(i.n))) && !i.dis && Math.abs(cy(i) - cy(link)) <= band && i.x >= link.x - 4 && i !== link;
@@ -601,27 +647,28 @@
         }
       }
     } else { var rs = await this.press('pr', link, s); return rs === 'scrolled' ? 500 : 900; }
-    if (!url && link.href && this.isIg(link.href)) url = link.href;
-    if (!url && link.n.indexOf('…') < 0 && link.n.indexOf('...') < 0 && link.n.indexOf('instagram.com/') >= 0) url = 'https://' + link.n.replace(/^https?:\/\//, '').split(' ')[0];
+    if (!url && link.href && this.netOf(link.href)) url = link.href;
+    if (!url && link.n.indexOf('…') < 0 && link.n.indexOf('...') < 0 && /(instagram|tiktok)\.com\//.test(link.n)) url = 'https://' + link.n.replace(/^https?:\/\//, '').split(' ')[0];
     if (!url && p.copy && this.a.readClipboard) {
       await this.click('pr', p.copy, 'Bouton « copier » du lien');
       await this.a.sleep(400);
       var cb = await this.a.readClipboard();
-      if (cb && this.isIg(cb)) url = cb.trim();
+      if (cb && this.netOf(cb)) url = cb.trim();
     }
     if (!url && this.a.url) {                                    // la page PR a peut-etre navigue vers Instagram dans le meme onglet
       var cur = await this.a.url('pr');
-      if (this.isIg(cur)) { url = cur; await this.a.back('pr'); }
+      if (this.netOf(cur)) { url = cur; await this.a.back('pr'); }
     }
     if (!url) { this.log('Lien non récupéré (essai ' + t.linkTries + ')'); return 1200; }
     if (!/^https?:/i.test(url)) url = 'https://' + url.replace(/^\/+/, '');
-    if (!this.isIg(url)) { this.log('Lien hors Instagram ignoré : ' + url.slice(0, 60)); t.abort = 'lien non Instagram'; return 600; }
-    this.ig = { url: url, kind: t.kind, handle: t.handle, since: this.now(), clicked: false, clickAt: 0, retries: 0, lastPos: null, subTrap: false, subBacks: 0, subAt: 0, wasLogin: false, loads: 0 };
-    this.log('Instagram : ' + url.replace(/^https?:\/\//, '').slice(0, 60));
+    var lnet = this.netOf(url);
+    if (!lnet || !this.netOn(lnet)) { this.log('Lien hors réseau accepté ignoré : ' + url.slice(0, 60)); t.abort = 'lien non géré'; return 600; }
+    this.ig = { net: lnet, url: url, kind: t.kind, handle: t.handle, since: this.now(), clicked: false, clickAt: 0, retries: 0, lastPos: null, subTrap: false, subBacks: 0, subAt: 0, wasLogin: false, loads: 0 };
+    this.log((lnet === 'tiktok' ? 'TikTok : ' : 'Instagram : ') + url.replace(/^https?:\/\//, '').slice(0, 60));
     this.stage = 'ig';
     await this.a.goto('ig', url);
     await this.a.show('ig');
-    this.setStatus('Instagram : ouverture…');
+    this.setStatus((lnet === 'tiktok' ? 'TikTok' : 'Instagram') + ' : ouverture…');
     return 1200;
   };
 
@@ -690,7 +737,7 @@
     if (this.needTop) { this.needTop = false; var sc0 = this.listScroller(A, s); await this.a.scroll('pr', sc0.id, -100000); return 500; }
     if (A.noTasks && !A.rows.length) {
       this.setStatus('Aucune tâche pour le moment : j’attends…');
-      if (now - (this.lastIdleReload || 0) > 30000) { this.lastIdleReload = now; this.stats.passes++; return this.refreshList(A, s, now, 'aucune tâche'); }
+      if (now - (this.lastIdleReload || 0) > (this.o.speed <= 0.12 ? 12000 : 30000)) { this.lastIdleReload = now; this.stats.passes++; return this.refreshList(A, s, now, 'aucune tâche'); }
       return 4000;
     }
     var cand = A.rows.filter(this.rowOk, this)[0];
@@ -752,9 +799,11 @@
   /** Rien d'acceptable a l'ecran : defiler, page suivante, filtre « Instagram », puis attendre et recharger. */
   P.explore = async function (A, s, now) {
     // des taches d'AUTRES reseaux (X, YouTube, TikTok...) se melangent a Instagram : on appuie d'abord le filtre « Instagram » (inutile de parcourir 10 pages de taches non gerees)
-    if (!this.pass.netTried && A.rows.some(function (r) { return r.net && r.net !== 'instagram'; })) {
-      var igf = A.on.filter(function (i) { return /^instagram(\s+\d+)?$/.test(i.n) && i.clk && (cx(i) < s.w * 0.3 || cy(i) < s.h * 0.45); })[0];
-      if (igf) { this.pass.netTried = true; await this.click('pr', igf, 'Des tâches d’autres réseaux sont mélangées : filtre « Instagram »'); this.needTop = true; return 1500; }
+    var wantNet = this.o.netTt && this.o.netIg === false ? 'tiktok' : !this.o.netTt ? 'instagram' : '', chipRe = wantNet ? new RegExp('^' + wantNet + '(\\s+\\d+)?$') : null;
+    var wantLbl = wantNet === 'tiktok' ? 'TikTok' : 'Instagram';
+    if (wantNet && !this.pass.netTried && A.rows.some(function (r) { return r.net && r.net !== wantNet; })) {
+      var igf = A.on.filter(function (i) { return chipRe.test(i.n) && i.clk && (cx(i) < s.w * 0.3 || cy(i) < s.h * 0.45); })[0];
+      if (igf) { this.pass.netTried = true; await this.click('pr', igf, 'Des tâches d’autres réseaux sont mélangées : filtre « ' + wantLbl + ' »'); this.needTop = true; return 1500; }
     }
     var sc = this.listScroller(A, s);
     var r = await this.a.scroll('pr', sc.id, Math.max(160, Math.round(sc.h * 0.8)));
@@ -768,8 +817,10 @@
     }
     if (!this.pass.netTried) {
       this.pass.netTried = true;
-      var ig = A.on.filter(function (i) { return /^instagram(\s+\d+)?$/.test(i.n) && i.clk && (cx(i) < s.w * 0.3 || cy(i) < s.h * 0.45); })[0];
-      if (ig) { await this.click('pr', ig, 'Filtre « Instagram »'); this.needTop = true; return 1500; }
+      if (wantNet) {
+        var ig = A.on.filter(function (i) { return chipRe.test(i.n) && i.clk && (cx(i) < s.w * 0.3 || cy(i) < s.h * 0.45); })[0];
+        if (ig) { await this.click('pr', ig, 'Filtre « ' + wantLbl + ' »'); this.needTop = true; return 1500; }
+      }
     }
     this.stats.passes++;
     this.setStatus('Aucune tâche acceptable : nouvelle tentative dans quelques secondes…');
@@ -784,7 +835,8 @@
   P.finishIg = async function (ok, why) {
     var t = this.task;
     if (t) { t.igDone = ok; if (!ok) t.abort = why || 'échec Instagram'; }
-    this.log(ok ? 'Instagram : action faite, retour à ' + this.site() : 'Instagram : échec (' + why + ')');
+    var nm = this.ig && this.ig.net === 'tiktok' ? 'TikTok' : 'Instagram';
+    this.log(ok ? nm + ' : action faite, retour à ' + this.site() : nm + ' : échec (' + why + ')');
     this.stage = 'pr'; this.ig = null;
     await this.a.show('pr');
     this.setPhase(ok ? 3 : 2);
@@ -801,6 +853,7 @@
     var on = s.items.filter(function (i) { return i.on && !i.cov; });
     var age = now - ig.since;
     this.setPhase(2);
+    if (ig.net === 'tiktok') return this.tickTt(s, on, ig, now, age);
     if (age > this.o.igTimeout) { this.setStatus('Instagram : trop long, tâche annulée'); return this.finishIg(false, 'Instagram illisible après ' + Math.round(this.o.igTimeout / 1000) + ' s'); }
     if (s.items.length < 2 || !this.isIg(s.url) && !/login|accounts/.test(s.url)) {
       if (s.url.indexOf('about:blank') === 0 || s.items.length < 2) { this.setStatus('Instagram : chargement…'); return 700; }
@@ -835,6 +888,126 @@
     var dm = await this.igDismiss(s, ig, now);
     if (dm) return dm;
     return ig.kind === 2 ? this.igLike(s, ig, now, age) : this.igFollow(s, ig, now, age);
+  };
+
+  // ------------------------------------------------------------ TikTok (Suivre / J'aime, lus comme sur Instagram)
+  /** TikTok : connexion absente = la tâche est laissée, TikTok est mis de côté ~5 min (le robot continue avec Instagram) ; il reprend tout seul ensuite. */
+  P.ttNeedLogin = async function (ig, now, why) {
+    this.ttBlockUntil = now + 5 * 60000;
+    this.log('TikTok : compte non connecté (' + why + ') — connectez-vous à TikTok dans l’onglet du navigateur ; je mets TikTok de côté 5 min et je continue avec Instagram');
+    return this.finishIg(false, 'TikTok non connecté');
+  };
+  P.tickTt = async function (s, on, ig, now, age) {
+    var self = this, items = s.items.filter(function (i) { return !i.cov; });
+    var limit = Math.max(this.o.igTimeout * 1.5, 20000);
+    if (age > limit) { this.setStatus('TikTok : trop long, tâche annulée'); return this.finishIg(false, 'TikTok illisible après ' + Math.round(limit / 1000) + ' s'); }
+    if (s.items.length < 2 || s.url.indexOf('about:blank') === 0) { this.setStatus('TikTok : chargement…'); return 700; }
+    // verification « puzzle » : a valider a la main, le chrono est en pause
+    if (on.some(function (i) { return R.isTtCaptcha(i.n); })) { ig.since = now; this.setStatus('TikTok : validez la vérification (puzzle) dans le navigateur : le bot attend…'); return 2500; }
+    // page / video introuvable
+    if (on.some(function (i) { return R.isTtUnavailable(i.n); })) { this.log('TikTok : page / vidéo indisponible : tâche laissée (jamais « Le lien ne fonctionne pas »)'); return this.finishIg(false, 'TikTok indisponible'); }
+    // la page doit etre la CIBLE du lien
+    if (this.isTt(s.url) || R.netOfUrl(s.url) === 'tiktok') {
+      if (!/\/login/.test(s.url) && !R.ttSameTarget(ig.url, s.url)) {
+        ig.navFix = (ig.navFix || 0) + 1;
+        if (ig.navFix > 3) return this.finishIg(false, 'la page TikTok ne correspond pas au lien');
+        this.log('TikTok : mauvaise page (' + s.url.replace(/^https?:\/\/[^\/]+/, '').slice(0, 40) + ') : retour au lien de la tâche');
+        ig.clicked = false; ig.lastPos = null; await this.a.goto('ig', ig.url); ig.since = now - 1000; return 1500;
+      }
+    }
+    // cookies / fenetres gênantes (« Refuser tout », « Pas maintenant »)
+    var cook = on.filter(function (i) { return i.clk && (R.isTtCookieDecline(i.n) || R.isTtDismiss(i.n)); })[0];
+    if (cook && (ig.dismissN || 0) < 4 && now - (ig.dismissAt || 0) > 2500) {
+      ig.dismissAt = now; ig.dismissN = (ig.dismissN || 0) + 1;
+      await this.click('ig', cook, 'TikTok : fenêtre fermée (« ' + cook.t + ' »)'); return 800;
+    }
+    // connexion : fenetre « Connectez-vous a TikTok » ouverte, ou bouton « Se connecter » du menu (= pas connecte)
+    var loginModal = on.filter(function (i) { return R.isTtLoginModal(i.n); }).length >= 1 || /\/login/.test(s.url);
+    var loginBtn = on.some(function (i) { return i.clk && R.isTtLoginBtn(i.n); });
+    if (loginModal || loginBtn) {
+      return this.ttNeedLogin(ig, now, loginModal ? 'fenêtre de connexion' : 'bouton « Se connecter » visible');
+    }
+    return ig.kind === 2 ? this.ttLike(s, items, on, ig, now, age) : this.ttFollow(s, items, on, ig, now, age);
+  };
+  /** Bouton « Suivre » du PROFIL (ou de la video) : jamais « Suivis » (onglet du menu), jamais un compte suggere de la colonne de gauche. */
+  P.ttFollow = async function (s, items, on, ig, now, age) {
+    var done = on.filter(function (i) { return i.clk && R.isTtFollowed(i.n) && i.x > 200; })[0];
+    var f = null;
+    items.forEach(function (x) {
+      if (!x.clk || !(x.on || x.clk) || x.dis) return;
+      if (!(R.isTtFollow(x.n) || (x.e === 'follow-button' && R.isTtFollow(x.n)))) return;
+      if (x.x < 200) return;                                           // colonne de gauche (menu / comptes suggeres) : jamais
+      if (!f || x.y < f.y) f = x;
+    });
+    if (done && !f) { this.setStatus(ig.clicked ? 'Abonnement TikTok effectué, retour à ' + this.site() + '…' : 'Déjà suivi sur TikTok, retour à ' + this.site() + '…'); return this.finishIg(true); }
+    if (f && !ig.clicked) {
+      if (age < this.settle(1500) || !stable(ig, f)) { this.setStatus('TikTok : j’attends que le profil arrête de bouger…'); return 250; }
+      var res = await this.press('ig', f, s, 'TikTok : « ' + f.t + ' »' + (ig.handle ? ' @' + ig.handle : ''));
+      if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus('TikTok : Suivre' + (ig.handle ? ' @' + ig.handle : '')); }
+      return 800;
+    }
+    if (f && ig.clicked) {
+      if (now - ig.clickAt < 6000) { this.setStatus('TikTok : j’attends que le suivi s’affiche…'); return 400; }
+      ig.retries++;
+      if (ig.retries < 2) { ig.clicked = false; ig.lastPos = null; this.log('TikTok : Suivre sans effet après 6 s : nouvel appui'); return 700; }
+      return this.finishIg(false, 'Suivre TikTok sans effet après 2 essais');
+    }
+    this.setStatus('TikTok : je cherche le bouton Suivre…');
+    return 800;
+  };
+  /** Coeur de la VIDEO (colonne d'actions : J'aime / Commentaires / Enregistrer / Partager) : jamais le coeur d'un commentaire. */
+  P.ttHeart = function (items) {
+    var m = items.filter(function (x) {
+      if (!x.clk) return false;
+      if (x.e === 'like-icon' || x.e === 'browse-like-icon') return true;
+      return R.isTtLike(x.n);
+    });
+    if (!m.length) return null;
+    m.sort(function (a, b) {
+      var ea = (a.e === 'like-icon' || a.e === 'browse-like-icon') ? 1 : 0, eb = (b.e === 'like-icon' || b.e === 'browse-like-icon') ? 1 : 0;
+      return (eb - ea) || ((b.on ? 1 : 0) - (a.on ? 1 : 0)) || ((b.w >= 24 ? 1 : 0) - (a.w >= 24 ? 1 : 0)) || (a.y - b.y);
+    });
+    return m[0];
+  };
+  P.ttLike = async function (s, items, on, ig, now, age) {
+    var h = this.ttHeart(items);
+    var liked = !!h && (h.pr === 'true' || R.isTtLiked(h.n)) || items.some(function (i) { return i.on && i.clk && R.isTtLiked(i.n); });
+    if (liked && (ig.clicked || !h || h.pr === 'true')) { this.setStatus('Like TikTok effectué, retour à ' + this.site() + '…'); return this.finishIg(true); }
+    if (h && !ig.clicked) {
+      if (!h.on) return this.ttFindHeart(s, ig, now, age);
+      if (age < this.settle(1500) || !stable(ig, h)) { this.setStatus('TikTok : j’attends que la vidéo arrête de bouger…'); return 250; }
+      var res = await this.press('ig', h, s, "TikTok : J'aime (cœur de la vidéo)");
+      if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus("TikTok : J'aime"); }
+      return 800;
+    }
+    if (h && ig.clicked) {
+      if (now - ig.clickAt < 3500) { this.setStatus('TikTok : j’attends que le J’aime s’affiche…'); return 400; }       // jamais 2 appuis rapproches : ils annuleraient le like
+      if (!h.pr) {                                                                                                      // aucune information d'etat lisible (ni aria-pressed ni etiquette « annuler ») : on laisse 5 s au site, puis on considere le like fait
+        if (now - ig.clickAt < 5000) return 400;
+        this.setStatus('Like TikTok effectué (état non lisible), retour à ' + this.site() + '…'); return this.finishIg(true);
+      }
+      ig.retries++;
+      if (ig.retries < 2) { ig.clicked = false; ig.lastPos = null; this.log("TikTok : J'aime sans effet après 3,5 s, nouvel appui"); return 700; }
+      return this.finishIg(false, "J'aime TikTok sans effet après 2 essais");
+    }
+    return this.ttFindHeart(s, ig, now, age);
+  };
+  P.ttFindHeart = async function (s, ig, now, age) {
+    this.setStatus('TikTok : je cherche le cœur de la vidéo…');
+    if (age < this.settle(3000)) return 600;
+    if (age >= 8000 && !ig.escaped) { ig.escaped = true; await this.a.key('ig', 'Escape'); return 600; }
+    if (age >= 10000 && !ig.diag) {
+      ig.diag = true;
+      var cand = s.items.filter(function (i) { return /aim|like|c[œo]eur|heart/.test(i.n) && i.n.length <= 60; }).slice(0, 6)
+        .map(function (i) { return '« ' + i.t + ' » ' + (i.on ? 'visible' : 'hors écran') + (i.e ? ' [' + i.e + ']' : '') + ' (' + i.x + ',' + i.y + ' ' + i.w + '×' + i.h + ')'; });
+      this.log('TikTok : cœur introuvable — éléments « J’aime » vus : ' + (cand.length ? cand.join(' ; ') : 'aucun'));
+    }
+    if (now - (ig.scanAt || 0) > 1500) {
+      ig.scanAt = now;
+      var sc = s.scrollers.filter(function (z) { return z.max > 8; }).sort(function (a, b) { return b.w * b.h - a.w * a.h; })[0];
+      if (sc) { var r = await this.a.scroll('ig', sc.id, 150 * (ig.scanDir || 1)); if (r && r.after === r.before) ig.scanDir = -(ig.scanDir || 1); return 500; }
+    }
+    return 600;
   };
 
   function stable(ig, it) {

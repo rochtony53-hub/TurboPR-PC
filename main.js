@@ -124,6 +124,7 @@ h('chrome:probe', async (id, tab) => need(id).probe(tabOf(tab)));
 h('chrome:activate', async (id, tab) => need(id).activate(tabOf(tab)));
 h('chrome:takeNewWindows', async id => need(id).takeNewWindows());
 h('chrome:setCapture', async (id, on) => { const m = mgrs[idOf(id)]; if (m) m.setCapture(!!on); return true; });
+h('chrome:setSaver', async (id, on) => { const m = mgrs[idOf(id)]; if (m && m.setSaver) await m.setSaver(!!on); return true; });
 h('chrome:tabUrl', async (id, tab) => { const m = mgrs[idOf(id)]; return m ? m.tabUrl(tabOf(tab)) : ''; });
 h('chrome:screenshot', async (id, tab, q) => need(id).screenshot(tabOf(tab), Math.max(20, Math.min(90, parseInt(q, 10) || 40))));
 h('chrome:disconnect', async id => { const m = mgrs[idOf(id)]; if (m) m.disconnect(); return true; });

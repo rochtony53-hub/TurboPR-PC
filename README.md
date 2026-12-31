@@ -1,8 +1,22 @@
-# TurboPR PC (version Windows) — 0.5.0
+# TurboPR PC (version Windows) — 0.5.2
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.5.2 — nouveautés** :
+> - **TikTok** (Suivre + J'aime), lu comme Instagram : le robot choisit la tâche, « Commencer », ouvre le lien tout de suite dans l'onglet du navigateur, appuie « Suivre » (profil) ou le cœur de la vidéo (colonne de droite, jamais le cœur d'un commentaire ni le « Suivre » de l'en-tête), revient et vérifie. Case « Réseau TikTok » dans les Réglages (activée par défaut). **Compte TikTok non connecté** : la tâche est laissée, TikTok est mis de côté 5 min et le robot continue avec Instagram — connectez-vous à TikTok dans l'onglet du navigateur, il reprendra tout seul.
+> - **Navigateur plus fiable en petite case / plusieurs navigateurs** : la page voit une fenêtre virtuelle plus grande (1366×800 au lieu de 1100×560), donc la liste, « Commencer » et le lien restent visibles sans défiler.
+> - **Vitesse « Éclair ×3 »** (niveau 6, par défaut) : environ 3× plus rapide que « Ultra Pro » ; pauses internes minimales (150 ms / 20 ms), attentes réduites.
+> - **Après « Commencer », le robot reste sur SA tâche** : il attend la fenêtre / le bandeau « Continuer » (jusqu'à 45 s) et ouvre tout de suite le lien Instagram ; il ne clique plus une autre ligne de la liste (plus de « tâche déjà prise »).
+> - **Tâches déjà faites jamais refaites** : si le site montre encore une tâche terminée (bandeau « Continuer », fenêtre), le robot ne rouvre pas Instagram, ne re-vérifie pas et **actualise la liste** (menu « Mes tâches » → « Tâches »).
+> - **Vérification plus rapide** : attente réduite à 8 s (20 s si le site affiche « en cours de vérification »).
+> - **Économiseur de données** (Réglages, activé par défaut) : plus d'images Instagram ni de vidéos pendant que le robot travaille (interface, scripts et pages intactes). Navigateur intégré : filtre de requêtes ; Chrome/Edge/Brave : `Network.setBlockedURLs`.
+> - **Jeton conservé** après redémarrage du PC ou arrêt forcé : écritures **atomiques** de `license.json` + copie `.bak`, code appareil mémorisé dans `device.json`, horloge de sécurité écrite au plus 1×/minute.
+> - Tests : `tests/datasaver-test.js`, nouveaux scénarios `tests/run.js` (Commencer qui referme la fenêtre, bandeau fantôme, actualisation), `tests/license-test.js` (persistance).
+>
+> **0.5.1 — nouveautés** :
+> - **Réglages → « Limite et types » : « Limite par heure (0 = illimité) »** (ex. 50). Fenêtre glissante de 60 minutes, **par navigateur** : quand la limite est atteinte le robot ne commence plus de nouvelle tâche (statut « Limite 50 tâches/heure atteinte : reprise dans 12 min 05 s »), puis **reprend tout seul** dès qu'une place se libère. La tâche en cours est toujours terminée. Le compteur survit à un arrêt / redémarrage du robot ; réglage modifiable pendant la marche. « dernière heure : N / 50 » est affiché sous l'objectif du jour.
+>
 > **0.5.0 — nouveautés** :
 > - **Deux versions** : **`TurboPR-PC-Setup-0.5.0.exe` / `Portable`** pour **Windows 10 et 11 (64 bits)** (Electron 33) et **`TurboPR-PC-Win7-Setup-0.5.0.exe` / `Win7-Portable`** pour **Windows 7, 8, 8.1 (32 bits, tourne aussi sous Windows 64 bits)** (Electron 22.3.27, le dernier compatible Windows 7). Même code, mêmes réglages, mêmes jetons. Sur GitHub Actions : artefact `prbot-pc-win` (10/11) et `prbot-pc-win7` (7/8).
 > - Le navigateur intégré choisit tout seul `WebContentsView` (Electron 33) ou `BrowserView` (Electron 22). Zoom de la petite case arrondi vers le bas (la page voit toujours au moins 1100×560).
@@ -104,4 +118,4 @@ Deux fichiers : **`TurboPR-PC-Setup-<version>.exe`** (installateur) et **`TurboP
 - Pas testé sur le vrai Electron / Windows / PR.SOCIAL : un libellé réel différent de vos captures met le robot en attente (écrit dans le Journal).
 - Cloudflare peut refuser le navigateur intégré ; Google refuse la connexion dans un navigateur intégré.
 - Instagram Web peut limiter un compte (« Action bloquée » arrête le robot) ; Turbo / Ultra Pro augmentent le risque.
-- Pas encore : commentaires, X / TikTok / Facebook, tâches avec capture.
+- Pas encore : commentaires, X / Facebook, tâches avec capture.
