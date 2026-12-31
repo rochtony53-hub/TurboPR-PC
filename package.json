@@ -10,7 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test:unit": "node tests/prefs-test.js && node tests/license-test.js && node tests/datasaver-test.js",
-    "test": "npm run test:unit && node tests/run.js && node tests/embedded-test.js && node tests/active-test.js && node tests/cdp-run.js && node tests/main-ipc-test.js && node tests/ui-test.js && node tests/count-test.js",
+    "test": "npm run test:unit && node tests/datasaver-e2e-test.js && node tests/run.js && node tests/embedded-test.js && node tests/active-test.js && node tests/cdp-run.js && node tests/main-ipc-test.js && node tests/ui-test.js && node tests/count-test.js",
     "dist": "electron-builder --win nsis portable --publish never",
     "dist:win7": "node scripts/build-win7.js"
   },
