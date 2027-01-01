@@ -566,7 +566,10 @@
       say('chromeMsg', t, 'ok'); setMenu(false);
     }).catch(function (x) { $('nvMsg').textContent = String(x && x.message || x).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''); $('nvMsg').className = 'nvm-msg bad'; });
   });
-  if (api && api.embed) api.embed.onState(function (id, s) { var inst = insts[id]; if (!inst || !s || (s.tab !== 'pr' && s.tab !== 'ig' && s.tab !== 'tt')) return; inst.emb[s.tab] = s; if (isSel(inst) && s.tab === inst.previewTab) paintNav(); });
+  if (api && api.embed) api.embed.onState(function (id, s) { var inst = insts[id]; if (!inst || !s || (s.tab !== 'pr' && s.tab !== 'ig' && s.tab !== 'tt')) return; var wasG = isGoogleSignIn(inst.emb[s.tab] && inst.emb[s.tab].url); inst.emb[s.tab] = s;
+    if (!wasG && isGoogleSignIn(s.url)) logLine('Google : la connexion Google est refusée par Google dans un navigateur intégré (« Impossible de vous connecter »). Connectez-vous avec l’e-mail + mot de passe PR.SOCIAL (« Mot de passe oublié » pour en créer un), ou choisissez « Chrome / Edge / Brave (réel) » dans Réglages → Navigateur (vrai navigateur, Google l’accepte).', inst);
+    if (isSel(inst) && s.tab === inst.previewTab) paintNav(); });
+  function isGoogleSignIn(u) { try { return /(^|\.)accounts\.google\./i.test(new URL(String(u || '')).hostname); } catch (e) { return false; } }
 
   function showStageTabs(inst) { $('tPr').classList.toggle('on', inst.previewTab === 'pr'); $('tIg').classList.toggle('on', inst.previewTab === 'ig'); $('tTt').classList.toggle('on', inst.previewTab === 'tt'); }
   function showStage(inst, tab) {                       // appelé par le robot (ui.show) quand il change d'onglet

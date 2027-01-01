@@ -1,8 +1,12 @@
-# TurboPR PC (version Windows) — 0.6.0
+# TurboPR PC (version Windows) — 0.6.1
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.6.1 — nouveautés** :
+> - **2 à 4 navigateurs ensemble** : les boutons **Panneaux / Agrandir / Plein écran** deviennent 3 **petits boutons verticaux** (icônes seules, info-bulle au survol) sur le bord droit de la scène ; la barre du dessus disparaît et les navigateurs gagnent toute la hauteur. En-têtes et pieds de case un peu moins hauts.
+> - **Connexion Google** : Google **refuse** volontairement la connexion dans un navigateur intégré / automatisé (« Impossible de vous connecter — ce navigateur ou cette application ne sont peut-être pas sécurisés ») ; le logiciel ne falsifie **pas** l'identité du navigateur pour contourner ce blocage. Quand cette page s'ouvre, le **Journal** explique quoi faire : se connecter à PR.SOCIAL par **e-mail + mot de passe** (« Mot de passe oublié » permet d'en créer un pour un compte créé avec Google) ou choisir **Chrome / Edge / Brave (réel)** dans Réglages › Navigateur (vrai navigateur, accepté par Google).
+>
 > **0.6.0 — mise à jour en ligne** :
 > - Nouveau panneau **Réglages › Mise à jour** + notification et point ● sur « Réglages » quand une version est publiée (vérification au démarrage puis au plus toutes les 6 h).
 > - L'administrateur publie depuis l'application Admin (bouton « Publier ») un fichier **signé** : `update.json` (Windows 10/11) ou `update-win7.json` (Windows 7/8). Le logiciel n'accepte que : signature valide (même clé que les jetons, `assets/license_pubkey.txt`), bon produit, version plus récente, adresse `https://github.com/rochtony53-hub/TurboPR-PC/releases/download/…`. Taille et SHA-256 de l'installateur sont revérifiés avant de le lancer.

@@ -192,6 +192,11 @@ let INDEX = '';
   ck('boutons ◀ et ⟳ : commandes envoyées à l’onglet actif', JSON.stringify(calls.navs) === JSON.stringify([['ig', 'back', '1'], ['ig', 'reload', '1']]), JSON.stringify(calls.navs));
   // ---- adresse modifiable + menu « données »
   ck('adresse : champ modifiable (pas un simple texte)', await page.$eval('#nvUrl', e => e.tagName === 'INPUT' && !e.readOnly && !e.disabled));
+  { const before = (await page.$eval('#logBox', e => e.textContent)).split('Google : la connexion Google').length - 1;
+    await page.evaluate(() => { window.__embCb('1', { tab: 'pr', url: 'https://accounts.google.com/v3/signin/rejected', title: 'Google', loading: false, canBack: true, canForward: false }); window.__embCb('1', { tab: 'pr', url: 'https://accounts.google.com/v3/signin/rejected?x=2', title: 'Google', loading: false, canBack: true, canForward: false }); });
+    await page.waitForTimeout(150);
+    const after = (await page.$eval('#logBox', e => e.textContent)).split('Google : la connexion Google').length - 1;
+    ck('connexion Google refusée dans le navigateur intégré : un message clair est écrit UNE seule fois dans le journal', after - before === 1, 'avant=' + before + ' après=' + after); }
   await page.click('#nvUrl'); await page.fill('#nvUrl', 'exemple.com/page'); await page.evaluate(() => window.__embCb('1', { tab: 'ig', url: 'https://www.instagram.com/autre/', title: 'x', loading: false, canBack: true, canForward: false })); await page.waitForTimeout(100);
   ck('adresse : pendant la saisie, l’arrivée d’un nouvel état de page n’efface PAS le texte tapé', (await page.$eval('#nvUrl', e => e.value)) === 'exemple.com/page');
   await page.keyboard.press('Enter'); await page.waitForTimeout(150);
@@ -406,6 +411,13 @@ let INDEX = '';
   ck('4 navigateurs au maximum : « + Ajouter » disparaît', (await nChips()) === 4 && !(await vis('#bAddInst')));
   await page.click('#viewSeg [data-v="grid"]'); await page.waitForTimeout(400);
   ck('vue « Tous » à 4 : 4 cases en grille 2×2', (await page.$$('#gridBox .gcell')).length === 4 && await page.$$eval('#gridBox .gcell', l => { const xs = new Set(l.map(e => Math.round(e.getBoundingClientRect().left))), ys = new Set(l.map(e => Math.round(e.getBoundingClientRect().top))); return xs.size === 2 && ys.size === 2; }));
+  {
+    const g = await page.evaluate(() => { const r = e => { const b = document.querySelector(e).getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
+      const st = document.querySelector('.stage'); return { multi: st.classList.contains('multi'), sb: r('.stage > .sb'), sh: r('.stage > .sh'), st: r('.stage'), p: r('#bPanels'), mx: r('#bMax'), fl: r('#bFull'), txt: ['#bPanels span', '#bMaxT', '#bFullT'].map(q => getComputedStyle(document.querySelector(q)).display) }; });
+    ck('2 à 4 navigateurs : les 3 boutons (Panneaux, Agrandir, Plein écran) sont petits (≤ 32 px, icônes seules)', g.multi && [g.p, g.mx, g.fl].every(b => b.w <= 32 && b.h <= 32) && g.txt.every(d => d === 'none'), JSON.stringify([g.p, g.mx, g.fl].map(b => [b.w, b.h])));
+    ck('… alignés à la VERTICALE (même colonne, l’un sous l’autre) sur le bord droit', Math.abs(g.p.l - g.mx.l) < 2 && Math.abs(g.mx.l - g.fl.l) < 2 && g.p.b <= g.mx.t + 1 && g.mx.b <= g.fl.t + 1 && g.sh.l >= g.sb.r - 1, JSON.stringify([g.p.l, g.mx.l, g.fl.l, g.sh.l, g.sb.r]));
+    ck('… et les navigateurs prennent TOUTE la hauteur de la scène (plus de barre au-dessus)', Math.abs(g.sb.t - g.sh.t) < 3 && g.sb.h >= g.st.h - 40, JSON.stringify([g.sb.t, g.st.t, g.sb.b, g.st.b]));
+  }
   await shot('10-tous-4');
   await page.click('#viewSeg [data-v="single"]');
   await page.click('#instChips [data-id="4"]'); await page.click('#nav button[data-view=settings]');
