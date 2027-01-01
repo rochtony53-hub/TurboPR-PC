@@ -16,7 +16,11 @@ const PROBE_JS = require('./pagescript.js').probe;
 const DS = require('./datasaver.js');
 
 const OFF = 100000;                                   // une vue non affichee est posee tres loin a droite : elle reste « visible » pour Chromium (aucun gel des minuteurs)
-const KEYS = { pr: 'PR.SOCIAL', ig: 'Instagram' };
+const KEYS = { pr: 'PR.SOCIAL', ig: 'Instagram', tt: 'TikTok' };
+const TABS = ['pr', 'ig', 'tt'];                       // « tt » : espace TikTok (connexion a part, charge seulement quand on s'en sert)
+const tabKey = k => (TABS.indexOf(k) >= 0 ? k : 'pr');
+/** TikTok refuse parfois la connexion depuis un navigateur qui se dit « Electron » : on se presente comme un Chrome normal (meme moteur). */
+const cleanUA = ua => String(ua || '').replace(/\s(Electron|prbot-pc|TurboPR)[^\s]*/gi, '').replace(/\s+/g, ' ').trim();
 
 /** « Fenetre virtuelle » : le site est toujours dessine comme sur un ecran d'au moins VIRT_W × VIRT_H pixels (mise en page LARGE : menu a gauche, liste, panneau de la tache,
  *  pagination visibles), puis REDUIT (zoom du navigateur) pour tenir dans la case, grande ou petite : on voit le site entier, avec un curseur proportionnellement petit.
@@ -34,10 +38,10 @@ class EmbeddedManager extends EventEmitter {
   /** opt : { electron: { WebContentsView, session }, getWindow(), prUrl, igUrl, prMatch, igMatch, parts: { pr, ig }, log, gate, version } */
   constructor(opt) {
     super();
-    this.o = Object.assign({ prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', prMatch: 'pr.social', igMatch: 'instagram.com',
-      parts: { pr: 'persist:prsocial', ig: 'persist:instagram' }, log: () => {}, gate: null, getWindow: () => null, version: '' }, opt || {});
-    this.views = { pr: null, ig: null }; this.dbg = { pr: false, ig: false }; this.active = 'pr'; this.rect = null; this.shown = false;
-    this.saver = false; this.capture = false; this.newWins = []; this.lastError = ''; this.created = false; this.zoomNow = { pr: 0, ig: 0 };
+    this.o = Object.assign({ prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', ttUrl: 'https://www.tiktok.com/', prMatch: 'pr.social', igMatch: 'instagram.com',
+      parts: { pr: 'persist:prsocial', ig: 'persist:instagram', tt: 'persist:tiktok' }, log: () => {}, gate: null, getWindow: () => null, version: '' }, opt || {});
+    this.views = { pr: null, ig: null, tt: null }; this.dbg = { pr: false, ig: false, tt: false }; this.ttLoaded = false; this.active = 'pr'; this.rect = null; this.shown = false;
+    this.saver = false; this.capture = false; this.newWins = []; this.lastError = ''; this.created = false; this.zoomNow = { pr: 0, ig: 0, tt: 0 };
   }
   log(m) { try { this.o.log(m); } catch (e) { /* ignore */ } }
   _win() { const w = this.o.getWindow(); return w && !(w.isDestroyed && w.isDestroyed()) ? w : null; }
@@ -56,9 +60,9 @@ class EmbeddedManager extends EventEmitter {
     const legacy = !modern && typeof E.BrowserView === 'function' && typeof win.addBrowserView === 'function';
     if (!modern && !legacy) throw new Error('Navigateur intégré indisponible : cette version d’Electron est trop ancienne');
     this.legacy = legacy;
-    for (const k of ['pr', 'ig']) {
+    for (const k of TABS) {
       if (this._wc(k)) continue;
-      const part = this.o.parts[k];
+      const part = (this.o.parts && this.o.parts[k]) || ('persist:' + KEYS[k].toLowerCase().replace(/[^a-z]/g, ''));
       try {
         const ses = E.session && E.session.fromPartition ? E.session.fromPartition(part) : null;
         if (ses) {
@@ -67,7 +71,7 @@ class EmbeddedManager extends EventEmitter {
           if (ses.webRequest && ses.webRequest.onBeforeRequest) {          // economiseur de donnees : actif seulement pendant que le robot travaille (this.saver)
             ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (d, cb) => {
               let cancel = false;
-              try { if (this.saver) { const wc = this._wc(k); cancel = DS.shouldBlock(d.url, d.resourceType, k === 'ig', wc ? wc.getURL() : ''); } } catch (x) { cancel = false; }
+              try { if (this.saver) { const wc = this._wc(k); cancel = DS.shouldBlock(d.url, d.resourceType, k !== 'pr', wc ? wc.getURL() : ''); } } catch (x) { cancel = false; }
               cb({ cancel });
             });
           }
@@ -79,11 +83,12 @@ class EmbeddedManager extends EventEmitter {
       this.views[k] = view; this.dbg[k] = false;
       if (modern) win.contentView.addChildView(view); else win.addBrowserView(view);
       this._hook(k, view.webContents);
+      if (k === 'tt') { try { const wc = view.webContents; if (wc.setUserAgent && wc.getUserAgent) wc.setUserAgent(cleanUA(wc.getUserAgent())); } catch (e) { /* ignore */ } }
     }
     this.created = true;
     this._apply();
     for (const k of ['pr', 'ig']) this._load(k, k === 'pr' ? this.o.prUrl : this.o.igUrl);
-    this.log('Navigateur intégré ouvert (PR.SOCIAL + Instagram)');
+    this.log('Navigateur intégré ouvert (PR.SOCIAL + Instagram + espace TikTok)');
     return { reused: false };
   }
 
@@ -118,7 +123,7 @@ class EmbeddedManager extends EventEmitter {
   /** Branche le debogueur sur les deux vues (se refait tout seul si une vue le perd). */
   async attach() {
     if (!this.isConnected()) await this.launch();
-    for (const k of ['pr', 'ig']) await this._dbgOn(k);
+    for (const k of TABS) await this._dbgOn(k);
     return this.status();
   }
   async _dbgOn(k) {
@@ -152,7 +157,7 @@ class EmbeddedManager extends EventEmitter {
   }
   _apply() {
     const r = this.rect || { x: 0, y: 0, width: 800, height: 600 };
-    for (const k of ['pr', 'ig']) {
+    for (const k of TABS) {
       const v = this.views[k]; if (!v) continue;
       this._zoom(k);
       const on = this.shown && !!this.rect && k === this.active;
@@ -160,7 +165,9 @@ class EmbeddedManager extends EventEmitter {
     }
   }
   /** Affiche la vue demandee (l'autre reste vivante, hors ecran). Ne prend jamais le focus clavier a la fenetre. */
-  async activate(k) { if (k !== 'pr' && k !== 'ig') return; this.active = k; this._apply(); this._state(k); }
+  async activate(k) { if (TABS.indexOf(k) < 0) return; this.active = k; if (k === 'tt') this._ensureTt(); this._apply(); this._state(k); }
+  /** L'espace TikTok ne charge tiktok.com qu'a la premiere utilisation (rien n'est telecharge si TikTok n'est pas utilise). */
+  _ensureTt() { if (this.ttLoaded) return; this.ttLoaded = true; const wc = this._wc('tt'); if (wc) { let u = ''; try { u = wc.getURL(); } catch (e) { /* ignore */ } if (!u || u === 'about:blank') this._load('tt', this.o.ttUrl); } }
 
   // ------------------------------------------------------------ contrat de ChromeManager
   setCapture(on) { this.capture = !!on; if (!on) this.newWins = []; }
@@ -203,7 +210,8 @@ class EmbeddedManager extends EventEmitter {
   }
   /** Va a une adresse tapee dans la barre. */
   goto(k, raw) {
-    const tab = k === 'ig' ? 'ig' : 'pr', wc = this._wc(tab); if (!wc) throw new Error('Le navigateur n’est pas ouvert');
+    const tab = tabKey(k), wc = this._wc(tab); if (!wc) throw new Error('Le navigateur n’est pas ouvert');
+    if (tab === 'tt') this.ttLoaded = true;
     const url = EmbeddedManager.normalizeUrl(raw);
     this._load(tab, url);
     return url;
@@ -211,10 +219,10 @@ class EmbeddedManager extends EventEmitter {
   _ses(k) { const E = this.o.electron || {}; return E.session && E.session.fromPartition ? E.session.fromPartition(this.o.parts[k]) : null; }
   /** Menu « données » : 'cache' (garde les connexions) | 'site' (cookies + stockage du site de l'onglet : deconnexion de CE site) | 'all' (tout, les deux onglets). */
   async clearData(scope, k) {
-    const tab = k === 'ig' ? 'ig' : 'pr';
+    const tab = tabKey(k);
     if (scope !== 'cache' && scope !== 'site' && scope !== 'all') throw new Error('choix inconnu');
     if (scope === 'cache') {
-      for (const t of ['pr', 'ig']) { const s = this._ses(t); if (s && s.clearCache) await s.clearCache(); }
+      for (const t of TABS) { const s = this._ses(t); if (s && s.clearCache) await s.clearCache(); }
       this.log('Cache vidé (les connexions sont conservées)');
       return { scope, cleared: true };
     }
@@ -234,41 +242,42 @@ class EmbeddedManager extends EventEmitter {
       this.log('Données de ' + host + ' effacées');
       return { scope, cleared: true, host };
     }
-    for (const t of ['pr', 'ig']) { const s = this._ses(t); if (s) { if (s.clearStorageData) await s.clearStorageData(); if (s.clearCache) await s.clearCache(); } }
-    this._load('pr', this.o.prUrl); this._load('ig', this.o.igUrl);
+    for (const t of TABS) { const s = this._ses(t); if (s) { if (s.clearStorageData) await s.clearStorageData(); if (s.clearCache) await s.clearCache(); } }
+    this._load('pr', this.o.prUrl); this._load('ig', this.o.igUrl); if (this.ttLoaded) this._load('tt', this.o.ttUrl);
     this.log('Cache, cookies et stockage de ce navigateur effacés');
     return { scope, cleared: true };
   }
 
   /** Boutons du navigateur : precedent / suivant / recharger. */
   nav(k, action) {
-    const wc = this._wc(k === 'ig' ? 'ig' : 'pr'); if (!wc) throw new Error('Le navigateur n’est pas ouvert');
+    const wc = this._wc(tabKey(k)); if (!wc) throw new Error('Le navigateur n’est pas ouvert');
+    if (tabKey(k) === 'tt') this._ensureTt();
     const h = wc.navigationHistory;
     if (action === 'back') { if (h ? h.canGoBack() : wc.canGoBack()) { if (h) h.goBack(); else wc.goBack(); } }
     else if (action === 'forward') { if (h ? h.canGoForward() : wc.canGoForward()) { if (h) h.goForward(); else wc.goForward(); } }
     else if (action === 'reload') wc.reload();
-    else if (action === 'home') this._load(k === 'ig' ? 'ig' : 'pr', k === 'ig' ? this.o.igUrl : this.o.prUrl);
+    else if (action === 'home') this._load(tabKey(k), k === 'tt' ? this.o.ttUrl : k === 'ig' ? this.o.igUrl : this.o.prUrl);
     else throw new Error('action inconnue');
     return true;
   }
 
   status() {
     const tab = k => { const wc = this._wc(k); return wc ? { url: wc.getURL(), title: wc.getTitle() } : null; };
-    return { connected: this.isConnected(), browser: 'Chromium intégré' + (this.o.priv ? ' (privé)' : '') + (this.o.version ? ' ' + this.o.version : ''), port: 0, pr: tab('pr'), ig: tab('ig'), error: this.lastError, embedded: true, active: this.active, zoom: this.zoomNow.pr || 1 };
+    return { connected: this.isConnected(), browser: 'Chromium intégré' + (this.o.priv ? ' (privé)' : '') + (this.o.version ? ' ' + this.o.version : ''), port: 0, pr: tab('pr'), ig: tab('ig'), tt: tab('tt'), error: this.lastError, embedded: true, active: this.active, zoom: this.zoomNow.pr || 1 };
   }
   /** Le robot se detache (les vues restent ouvertes : c'est le navigateur de l'utilisateur). */
-  disconnect() { for (const k of ['pr', 'ig']) { const wc = this._wc(k); this.dbg[k] = false; try { if (wc && wc.debugger.isAttached()) wc.debugger.detach(); } catch (e) { /* ignore */ } } this.newWins = []; }
+  disconnect() { for (const k of TABS) { const wc = this._wc(k); this.dbg[k] = false; try { if (wc && wc.debugger.isAttached()) wc.debugger.detach(); } catch (e) { /* ignore */ } } this.newWins = []; }
   /** Ferme les vues (changement de navigateur, fermeture de l'appli). */
   async quitBrowser() { this.destroy(); }
   /** Fenetre PRIVEE : a la fermeture on efface tout ce que la session (en memoire) a retenu, pour que la prochaine ouverture reparte de zero. */
   _wipe() {
-    for (const k of ['pr', 'ig']) {
+    for (const k of TABS) {
       try { const s = this._ses(k); if (s) { const a = s.clearStorageData ? s.clearStorageData() : null; if (a && a.catch) a.catch(() => {}); const b = s.clearCache ? s.clearCache() : null; if (b && b.catch) b.catch(() => {}); } } catch (e) { /* ignore */ }
     }
   }
   destroy() {
     const win = this._win();
-    for (const k of ['pr', 'ig']) {
+    for (const k of TABS) {
       const v = this.views[k]; this.views[k] = null; this.dbg[k] = false;
       if (!v) continue;
       try { if (win) { if (!this.legacy && win.contentView && win.contentView.removeChildView) win.contentView.removeChildView(v); else if (win.removeBrowserView) win.removeBrowserView(v); } } catch (e) { /* ignore */ }
@@ -284,4 +293,4 @@ class EmbeddedManager extends EventEmitter {
   }
 }
 
-module.exports = { EmbeddedManager, OFF, fitZoom, VIRT_W, VIRT_H };
+module.exports = { EmbeddedManager, OFF, fitZoom, VIRT_W, VIRT_H, TABS, cleanUA };

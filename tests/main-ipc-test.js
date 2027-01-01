@@ -161,7 +161,7 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     await api().embed.layout('1', { x: 410, y: 140, width: 860, height: 520 }, true);         // la fenetre envoie la place de la scene (avant meme l'ouverture)
     st = await api().chrome.open(emb);
     const vs = embedded.log.views.slice(before);
-    ck('intégré : ouvert et connecté (« Chromium intégré »), 2 vues dans la fenêtre', st.connected && st.embedded === true && /Chromium intégré/.test(st.browser) && vs.length === 2 && cw0.children.length === 2, JSON.stringify(st));
+    ck('intégré : ouvert et connecté (« Chromium intégré »), 3 vues dans la fenêtre', st.connected && st.embedded === true && /Chromium intégré/.test(st.browser) && vs.length === 3 && cw0.children.length === 3, JSON.stringify(st));
     ck('intégré : le mode Chrome précédent a été remplacé (un seul navigateur à la fois)', st.port === 0);
     ck('intégré : la vue PR.SOCIAL occupe la scène (position envoyée par la fenêtre), Instagram hors écran', vs[0].bounds.x === 410 && vs[0].bounds.y === 140 && vs[0].bounds.width === 860 && vs[0].bounds.height === 520 && vs[1].bounds.x >= OFF, JSON.stringify(vs.map(v => v.bounds)));
     ck('intégré : partitions persistantes (connexions gardées) et vues isolées', vs[0].opts.webPreferences.partition === 'persist:prsocial' && vs[1].opts.webPreferences.partition === 'persist:instagram' && vs.every(v => v.opts.webPreferences.sandbox === true && v.opts.webPreferences.nodeIntegration === false));
@@ -198,7 +198,7 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     const { OFF } = require('../core/embedded.js'), cw0 = windows[0];
     const before = embedded.log.views.length;
     const c2 = { id: '2', port: 9301, browserPath: '', mode: 'embedded', browser: 'auto' }, c3 = { id: '3', port: 9302, browserPath: '', mode: 'embedded', browser: 'auto' };
-    ck('partitions : navigateur 1 garde ses noms d’origine (connexions conservées), les autres ont les leurs', JSON.stringify(m.partsOf('1')) === JSON.stringify({ pr: 'persist:prsocial', ig: 'persist:instagram' }) && m.partsOf('2').pr === 'persist:prsocial-2' && m.partsOf('4').ig === 'persist:instagram-4', JSON.stringify([m.partsOf('1'), m.partsOf('2'), m.partsOf('4')]));
+    ck('partitions : navigateur 1 garde ses noms d’origine (connexions conservées), les autres ont les leurs', JSON.stringify(m.partsOf('1')) === JSON.stringify({ pr: 'persist:prsocial', ig: 'persist:instagram', tt: 'persist:tiktok' }) && m.partsOf('2').pr === 'persist:prsocial-2' && m.partsOf('4').ig === 'persist:instagram-4', JSON.stringify([m.partsOf('1'), m.partsOf('2'), m.partsOf('4')]));
     ck('nombre maximum : 4 navigateurs', JSON.stringify(m.IDS) === '["1","2","3","4"]');
     ck('navigateur inconnu refusé (5, abc, ../x)', /inconnu/.test(await fails(api().chrome.open(Object.assign({}, c2, { id: '5' }))) || '') && /inconnu/.test(await fails(api().chrome.io.probe('abc', 'pr')) || '') && /inconnu/.test(await fails(api().embed.layout('../x', { x: 0, y: 0, width: 10, height: 10 }, true)) || ''));
     await api().embed.layout('1', { x: 410, y: 140, width: 860, height: 520 }, true);
@@ -206,9 +206,9 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     await api().embed.layout('2', { x: 10, y: 20, width: 400, height: 300 }, true);
     const s2 = await api().chrome.open(c2);
     const vs = embedded.log.views.slice(before);
-    ck('deux navigateurs intégrés ouverts en même temps : 4 vues dans la fenêtre', s1.connected && s2.connected && vs.length === 4 && cw0.children.length === 4, vs.length + ' / ' + cw0.children.length);
-    ck('chacun a SES partitions (sessions, cookies, connexions) : aucune partagée', vs[2].opts.webPreferences.partition === 'persist:prsocial-2' && vs[3].opts.webPreferences.partition === 'persist:instagram-2' && vs[0].opts.webPreferences.partition === 'persist:prsocial' && new Set(vs.map(v => v.opts.webPreferences.partition)).size === 4);
-    ck('chacun a SA place : navigateur 1 sur sa scène, navigateur 2 sur la sienne', vs[0].bounds.x === 410 && vs[2].bounds.x === 10 && vs[2].bounds.width === 400 && vs[1].bounds.x >= OFF && vs[3].bounds.x >= OFF, JSON.stringify(vs.map(v => v.bounds)));
+    ck('deux navigateurs intégrés ouverts en même temps : 6 vues dans la fenêtre', s1.connected && s2.connected && vs.length === 6 && cw0.children.length === 6, vs.length + ' / ' + cw0.children.length);
+    ck('chacun a SES partitions (sessions, cookies, connexions) : aucune partagée', vs[3].opts.webPreferences.partition === 'persist:prsocial-2' && vs[4].opts.webPreferences.partition === 'persist:instagram-2' && vs[0].opts.webPreferences.partition === 'persist:prsocial' && new Set(vs.map(v => v.opts.webPreferences.partition)).size === 6 && vs[2].opts.webPreferences.partition === 'persist:tiktok' && vs[5].opts.webPreferences.partition === 'persist:tiktok-2');
+    ck('chacun a SA place : navigateur 1 sur sa scène, navigateur 2 sur la sienne', vs[0].bounds.x === 410 && vs[3].bounds.x === 10 && vs[3].bounds.width === 400 && vs[1].bounds.x >= OFF && vs[4].bounds.x >= OFF, JSON.stringify(vs.map(v => v.bounds)));
     await wait(800);
     const a1 = await api().chrome.io.send('1', 'pr', 'Runtime.evaluate', { expression: 'window.__who = "un"', returnByValue: true });
     const a2 = await api().chrome.io.send('2', 'pr', 'Runtime.evaluate', { expression: 'window.__who = "deux"', returnByValue: true });
@@ -220,23 +220,23 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     ck('site:set sur un navigateur connecté : accepté (le 1er onglet navigue vers l’autre site)', (await fails(api().chrome.site('2', 'turbo'))) === null && (await fails(api().chrome.site('2', 'pr'))) === null);
     ck('site:set : navigateur inconnu refusé', /inconnu/.test(await fails(api().chrome.site('9', 'turbo')) || ''));
     await api().chrome.io.activate('2', 'ig');
-    ck('onglet Instagram du navigateur 2 devant sans toucher au navigateur 1', vs[3].bounds.x === 10 && vs[2].bounds.x >= OFF && vs[0].bounds.x === 410, JSON.stringify(vs.map(v => v.bounds.x)));
+    ck('onglet Instagram du navigateur 2 devant sans toucher au navigateur 1', vs[4].bounds.x === 10 && vs[3].bounds.x >= OFF && vs[0].bounds.x === 410, JSON.stringify(vs.map(v => v.bounds.x)));
     await api().chrome.io.activate('2', 'pr');
     await api().embed.layout('2', { x: 10, y: 20, width: 400, height: 300 }, false);
-    ck('cacher le navigateur 2 ne cache pas le navigateur 1', vs[2].bounds.x >= OFF && vs[0].bounds.x === 410);
+    ck('cacher le navigateur 2 ne cache pas le navigateur 1', vs[3].bounds.x >= OFF && vs[0].bounds.x === 410);
     await api().embed.layout('2', { x: 10, y: 20, width: 400, height: 300 }, true);
     const sa = await api().chrome.status(c2), sb = await api().chrome.status({ id: '3', mode: 'embedded' });
     ck('statut séparé : navigateur 2 connecté, navigateur 3 pas encore ouvert', sa.connected && sa.embedded && !sb.connected && !sb.pr, JSON.stringify([sa, sb]));
     // un navigateur ferme, l'autre continue
     await api().chrome.quit('2');
     const sa2 = await api().chrome.status(c2), s1b = await api().chrome.status({ id: '1', mode: 'embedded' });
-    ck('fermer le navigateur 2 laisse le 1 connecté, ses vues sont retirées', !sa2.connected && s1b.connected && cw0.children.length === 2, String(cw0.children.length));
+    ck('fermer le navigateur 2 laisse le 1 connecté, ses vues sont retirées', !sa2.connected && s1b.connected && cw0.children.length === 3, String(cw0.children.length));
     ck('navigateur 2 fermé : ses commandes sont refusées, celles du 1 passent', /pas connecté/.test(await fails(api().chrome.io.send('2', 'pr', 'Runtime.evaluate', { expression: '1' })) || '') && (await api().chrome.io.send('1', 'pr', 'Runtime.evaluate', { expression: '1+1', returnByValue: true })).result.value === 2);
     const s2b = await api().chrome.open(c2); await wait(500);
-    ck('… et on peut le rouvrir (4 vues de nouveau)', s2b.connected && cw0.children.length === 4, String(cw0.children.length));
+    ck('… et on peut le rouvrir (6 vues de nouveau)', s2b.connected && cw0.children.length === 6, String(cw0.children.length));
     // navigateur 3 en mode Chrome (profil et port a lui)
     const s3 = await api().chrome.open(Object.assign({}, c3, { mode: 'chrome', port: await (async () => { for (let q = 9770; q < 9860; q++) if (await portFree(q)) return q; })() }));
-    ck('navigateur 3 en mode Chrome : connecté à son propre port, sans vue intégrée de plus', s3.connected && !s3.embedded && s3.port > 0 && cw0.children.length === 4, JSON.stringify(s3) + ' / ' + cw0.children.length);
+    ck('navigateur 3 en mode Chrome : connecté à son propre port, sans vue intégrée de plus', s3.connected && !s3.embedded && s3.port > 0 && cw0.children.length === 6, JSON.stringify(s3) + ' / ' + cw0.children.length);
     await api().chrome.quit('3'); await wait(500);
     const s3p = await api().chrome.open(Object.assign({}, c3, { priv: true, mode: 'chrome', port: await (async () => { for (let q = 9770; q < 9860; q++) if (await portFree(q)) return q; })() })); await wait(300);
     const pids = require('child_process').execSync("ps -eo args | grep -- '--user-data-dir=.*chrome-profile-priv-3' | grep -v grep || true").toString();
@@ -245,17 +245,17 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
     ck('fermer le navigateur 3 ne touche pas le navigateur 1', (await api().chrome.status({ id: '1', mode: 'embedded' })).connected);
     // suppression d'un navigateur
     await api().chrome.remove('2');
-    ck('Supprimer le navigateur 2 : ses vues sont retirées de la fenêtre, le 1 reste', cw0.children.length === 2 && !(await api().chrome.status(c2)).connected && (await api().chrome.status({ id: '1', mode: 'embedded' })).connected, String(cw0.children.length));
+    ck('Supprimer le navigateur 2 : ses vues sont retirées de la fenêtre, le 1 reste', cw0.children.length === 3 && !(await api().chrome.status(c2)).connected && (await api().chrome.status({ id: '1', mode: 'embedded' })).connected, String(cw0.children.length));
     ck('événements : l’état des pages porte le numéro du navigateur', cw0.sent.some(a => a[0] === 'embed:state' && a[1] === '1') && cw0.sent.some(a => a[0] === 'embed:state' && a[1] === '2'), JSON.stringify([...new Set(cw0.sent.filter(a => a[0] === 'embed:state').map(a => a[1]))]));
     // fenêtre PRIVÉE : partitions en mémoire (sans « persist: »), effacées à la fermeture
-    ck('fenêtre privée : partitions en mémoire, propres à chaque navigateur, sans « persist: »', JSON.stringify(m.partsOf('2', true)) === JSON.stringify({ pr: 'prsocial-priv-2', ig: 'instagram-priv-2' }) && !/persist/.test(JSON.stringify(m.partsOf('4', true))) && m.cfgOf({ priv: true }).priv === true && m.cfgOf({ priv: 'oui' }).priv === false && m.cfgOf({}).priv === false);
+    ck('fenêtre privée : partitions en mémoire, propres à chaque navigateur, sans « persist: »', JSON.stringify(m.partsOf('2', true)) === JSON.stringify({ pr: 'prsocial-priv-2', ig: 'instagram-priv-2', tt: 'tiktok-priv-2' }) && !/persist/.test(JSON.stringify(m.partsOf('4', true))) && m.cfgOf({ priv: true }).priv === true && m.cfgOf({ priv: 'oui' }).priv === false && m.cfgOf({}).priv === false);
     const c4 = { id: '4', port: 9303, browserPath: '', mode: 'embedded', browser: 'auto', priv: true };
     const s4 = await api().chrome.open(c4); await wait(500);
-    ck('navigateur 4 ouvert en fenêtre privée : connecté, libellé « privé », sessions en mémoire', s4.connected && /privé/.test(s4.browser) && embedded.log.parts.slice(-2).join() === 'prsocial-priv-4,instagram-priv-4', JSON.stringify([s4.browser, embedded.log.parts.slice(-2)]));
+    ck('navigateur 4 ouvert en fenêtre privée : connecté, libellé « privé », sessions en mémoire', s4.connected && /privé/.test(s4.browser) && embedded.log.parts.slice(-3).join() === 'prsocial-priv-4,instagram-priv-4,tiktok-priv-4', JSON.stringify([s4.browser, embedded.log.parts.slice(-3)]));
     await api().chrome.quit('4'); await wait(300);
-    ck('fermer la fenêtre privée efface tout ce qu’elle avait retenu', ['prsocial-priv-4', 'instagram-priv-4'].every(p => embedded.log.ses[p].calls.some(c => c[0] === 'storage' && c[1] === 'all') && embedded.log.ses[p].calls.some(c => c[0] === 'cache')), JSON.stringify(embedded.log.ses['prsocial-priv-4'].calls));
+    ck('fermer la fenêtre privée efface tout ce qu’elle avait retenu', ['prsocial-priv-4', 'instagram-priv-4', 'tiktok-priv-4'].every(p => embedded.log.ses[p].calls.some(c => c[0] === 'storage' && c[1] === 'all') && embedded.log.ses[p].calls.some(c => c[0] === 'cache')), JSON.stringify(embedded.log.ses['prsocial-priv-4'].calls));
     const s4n = await api().chrome.open(Object.assign({}, c4, { priv: false })); await wait(500);
-    ck('même navigateur rouvert en fenêtre normale : retrouve ses connexions d’origine (persist:)', s4n.connected && !/privé/.test(s4n.browser) && embedded.log.parts.slice(-2).join() === 'persist:prsocial-4,persist:instagram-4', JSON.stringify([s4n.browser, embedded.log.parts.slice(-2)]));
+    ck('même navigateur rouvert en fenêtre normale : retrouve ses connexions d’origine (persist:)', s4n.connected && !/privé/.test(s4n.browser) && embedded.log.parts.slice(-3).join() === 'persist:prsocial-4,persist:instagram-4,persist:tiktok-4', JSON.stringify([s4n.browser, embedded.log.parts.slice(-3)]));
     await api().chrome.quit('4');
     await api().chrome.remove('1'); ck('tous retirés : plus aucune vue', cw0.children.length === 0);
   }

@@ -1,9 +1,14 @@
-# TurboPR PC (version Windows) — 0.5.2
+# TurboPR PC (version Windows) — 0.5.3
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.5.3 — nouveautés** :
+> - **Espace TikTok à part** (3e onglet « TikTok », comme l'onglet Instagram) : session propre (`persist:tiktok`), identité de navigateur « propre » (sans « Electron »). C'est **là** qu'on se connecte à TikTok ; le robot y fait les tâches TikTok (Suivre / J'aime) pendant qu'Instagram reste dans son onglet. TikTok n'est chargé qu'à la première utilisation. Si TikTok n'est pas connecté, le robot met TikTok de côté 5 min et continue avec Instagram.
+> - **Après « Commencer » : lien tout de suite.** Le robot n'attend plus le compte à rebours du bouton « Vérifier » : il ouvre le lien Instagram/TikTok immédiatement et n'attend les secondes restantes qu'**au retour** sur PR.SOCIAL. Le bouton « Vérifier dans N s » (grisé) est maintenant reconnu (avant, le robot pouvait tourner en rond sur « Continuer »). « Commencer » n'est plus appuyé deux fois de suite.
+>
 > **0.5.2 — nouveautés** :
+
 > - **TikTok** (Suivre + J'aime), lu comme Instagram : le robot choisit la tâche, « Commencer », ouvre le lien tout de suite dans l'onglet du navigateur, appuie « Suivre » (profil) ou le cœur de la vidéo (colonne de droite, jamais le cœur d'un commentaire ni le « Suivre » de l'en-tête), revient et vérifie. Case « Réseau TikTok » dans les Réglages (activée par défaut). **Compte TikTok non connecté** : la tâche est laissée, TikTok est mis de côté 5 min et le robot continue avec Instagram — connectez-vous à TikTok dans l'onglet du navigateur, il reprendra tout seul.
 > - **Navigateur plus fiable en petite case / plusieurs navigateurs** : la page voit une fenêtre virtuelle plus grande (1366×800 au lieu de 1100×560), donc la liste, « Commencer » et le lien restent visibles sans défiler.
 > - **Vitesse « Éclair ×3 »** (niveau 6, par défaut) : environ 3× plus rapide que « Ultra Pro » ; pauses internes minimales (150 ms / 20 ms), attentes réduites.

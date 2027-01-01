@@ -30,7 +30,7 @@
       var base = Object.assign({}, insts['1'].store.all()); base.port = Math.min(65530, (parseInt(base.port, 10) || 9223) + (parseInt(id, 10) - 1));
       this.store.set(base);
     }
-    this.bot = null; this.adapter = null; this.previewTab = 'pr'; this.chromeSt = null; this.emb = { pr: null, ig: null }; this.opening = false;
+    this.bot = null; this.adapter = null; this.previewTab = 'pr'; this.chromeSt = null; this.emb = { pr: null, ig: null, tt: null }; this.opening = false;
     this.uiLog = []; this.lastCounts = { c: 0, s: 0 }; this.lastLogLen = 0; this.activity = 0; this.busyShot = false; this.starting = false;
     this.lastShot = 0; this.shotFails = 0; this.last = null;
   }
@@ -369,7 +369,7 @@
     list().forEach(function (inst) {
       var c = document.createElement('div'); c.className = 'gcell'; c.setAttribute('data-id', inst.id);
       c.innerHTML = '<div class="gh"><i class="led"></i><b></b><span class="gs"></span><span class="sp"></span>' +
-        '<select class="gsite" aria-label="Site de ce navigateur" title="Site de ce navigateur"><option value="pr">PR.SOCIAL</option><option value="turbo">TurboAbonnés</option></select><button class="tab gt" data-t="pr">PR</button><button class="tab gt" data-t="ig">IG</button><button class="tab ic gplay" title="Démarrer ce robot" aria-label="Démarrer ce robot"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></button><button class="tab ic gstop" title="Arrêter ce robot" aria-label="Arrêter ce robot"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" fill="currentColor" stroke="none"/></svg></button></div><div class="gv"></div><div class="gf"><span class="gl"></span><span class="gc"></span></div>';
+        '<select class="gsite" aria-label="Site de ce navigateur" title="Site de ce navigateur"><option value="pr">PR.SOCIAL</option><option value="turbo">TurboAbonnés</option></select><button class="tab gt" data-t="pr">PR</button><button class="tab gt" data-t="ig">IG</button><button class="tab gt" data-t="tt">TT</button><button class="tab ic gplay" title="Démarrer ce robot" aria-label="Démarrer ce robot"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></button><button class="tab ic gstop" title="Arrêter ce robot" aria-label="Arrêter ce robot"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" fill="currentColor" stroke="none"/></svg></button></div><div class="gv"></div><div class="gf"><span class="gl"></span><span class="gc"></span></div>';
       c.querySelector('b').textContent = chipLabel(inst);
       c.querySelector('b').onclick = function () { select(inst.id); };
       Array.prototype.forEach.call(c.querySelectorAll('.gt'), function (b) { b.onclick = function () { select(inst.id); pick(inst, b.getAttribute('data-t')); }; });
@@ -566,9 +566,9 @@
       say('chromeMsg', t, 'ok'); setMenu(false);
     }).catch(function (x) { $('nvMsg').textContent = String(x && x.message || x).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''); $('nvMsg').className = 'nvm-msg bad'; });
   });
-  if (api && api.embed) api.embed.onState(function (id, s) { var inst = insts[id]; if (!inst || !s || (s.tab !== 'pr' && s.tab !== 'ig')) return; inst.emb[s.tab] = s; if (isSel(inst) && s.tab === inst.previewTab) paintNav(); });
+  if (api && api.embed) api.embed.onState(function (id, s) { var inst = insts[id]; if (!inst || !s || (s.tab !== 'pr' && s.tab !== 'ig' && s.tab !== 'tt')) return; inst.emb[s.tab] = s; if (isSel(inst) && s.tab === inst.previewTab) paintNav(); });
 
-  function showStageTabs(inst) { $('tPr').classList.toggle('on', inst.previewTab === 'pr'); $('tIg').classList.toggle('on', inst.previewTab === 'ig'); }
+  function showStageTabs(inst) { $('tPr').classList.toggle('on', inst.previewTab === 'pr'); $('tIg').classList.toggle('on', inst.previewTab === 'ig'); $('tTt').classList.toggle('on', inst.previewTab === 'tt'); }
   function showStage(inst, tab) {                       // appelé par le robot (ui.show) quand il change d'onglet
     inst.previewTab = tab;
     if (isSel(inst)) { showStageTabs(inst); paintNav(); shot(true); }
@@ -580,6 +580,7 @@
   }
   $('tPr').onclick = function () { pick(I(), 'pr'); };
   $('tIg').onclick = function () { pick(I(), 'ig'); };
+  $('tTt').onclick = function () { pick(I(), 'tt'); };
 
   // ---- scène agrandie / plein écran (comme un panneau de station audio)
   var maxed = false, full = false;

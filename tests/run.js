@@ -15,10 +15,10 @@ async function scenario(browser, name, o) {
   const m = await startMocks(o.mock || {});
   const ctx = await browser.newContext({ viewport: o.view });
   await ctx.addInitScript(() => { window.__opened = []; window.open = function (u) { window.__opened.push(String(u)); return null; }; });
-  const pr = await ctx.newPage(), ig = await ctx.newPage();
-  await ig.setViewportSize({ width: 1000, height: 700 });
+  const pr = await ctx.newPage(), ig = await ctx.newPage(), tt = await ctx.newPage();
+  await ig.setViewportSize({ width: 1000, height: 700 }); await tt.setViewportSize({ width: 1000, height: 700 });
   await pr.goto(m.prUrl, { waitUntil: 'domcontentloaded' });
-  const a = new PWAdapter(pr, ig, o.clock || 10);
+  const a = new PWAdapter(pr, ig, o.clock || 10, tt);
   const bot = new Bot(a, Object.assign({ prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, ttHost: m.ttHost, speed: 1, rnd: () => 0.5 }, o.bot || {}));
   if (o.during) o.during(m, bot, a);
   const guard = setTimeout(() => bot.stop('délai du test dépassé'), o.limit || 120000);
@@ -147,6 +147,17 @@ const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
       } });
     }
   }
+  // ---- v0.5.3 : après « Commencer » le compte à rebours de « Vérifier » est affiché (« Vérifier dans N s ») : le bot ouvre le lien TOUT DE SUITE, il n'attend ces secondes qu'après son retour d'Instagram
+  for (const view of [NARROW, WIDE]) {
+    await scenario(browser, 'Compte à rebours « Vérifier dans N s » : lien ouvert sans attendre, attente seulement au retour [' + (view.width < 1100 ? 'étroite' : 'large') + ']', { view, mock: { vCount: 8 }, bot: { maxTasks: 2, speed: 0.11 }, check(m, bot) {
+      ck('2 tâches faites', bot.stats.done === 2, 'faites=' + bot.stats.done);
+      const st = m.events.filter(e => e.type === 'start'), lk = m.events.filter(e => e.type === 'link-open'), vf = m.events.filter(e => e.type === 'verify');
+      ck('lien ouvert avant la fin du compte à rebours (moins de 4 s après « Commencer »)', st.length === 2 && lk.length === 2 && st.every((e, i) => lk[i] && lk[i].at - e.at < 4000), JSON.stringify(st.map((e, i) => lk[i] ? lk[i].at - e.at : -1)));
+      ck('« Vérifier » jamais appuyé avant la fin du compte à rebours', m.count('EARLY-VERIFY') === 0, 'trop tôt=' + m.count('EARLY-VERIFY'));
+      ck('vérifications envoyées après le compte à rebours (8 s)', vf.length === 2 && vf.every((e, i) => e.at - st[i].at >= 8000), JSON.stringify(vf.map((e, i) => st[i] ? e.at - st[i].at : -1)));
+      forbidden(m);
+    } });
+  }
   // ---- v0.5.2 : plus aucune tâche à faire : le bot ACTUALISE la liste, il ne rentre pas dans les tâches déjà faites
   const TWO = [{ id: 3, kind: 'follow', net: 'instagram', handle: 'f1', places: 4, reward: 0.0029 }, { id: 5, kind: 'follow', net: 'instagram', handle: 'f2', places: 2, reward: 0.0022 }];
   for (const ghost of [false, true]) {
@@ -167,7 +178,8 @@ const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
     { id: 13, kind: 'follow', net: 'instagram', handle: 'f1', places: 4, reward: 0.0029 }, { id: 14, kind: 'follow', net: 'tiktok', handle: 'tf2', places: 3, reward: 0.0021 }];
   for (const view of [NARROW, WIDE]) {
     const vn = view.width < 1100 ? 'étroite' : 'large';
-    await scenario(browser, 'TikTok : Suivre + J’aime + Instagram mélangés [' + vn + ']', { view, mock: { tasks: TT, nav: true, startView: 'tasks' }, bot: { netTt: true, maxTasks: 4 }, check(m, bot) {
+    await scenario(browser, 'TikTok : Suivre + J’aime + Instagram mélangés [' + vn + ']', { view, mock: { tasks: TT, nav: true, startView: 'tasks' }, bot: { netTt: true, maxTasks: 4 }, check(m, bot, a) {
+      ck('TikTok ouvert dans SON onglet (espace TikTok), Instagram dans le sien', a.pages.tt.url().indexOf(String(m.ttPort)) >= 0 && a.pages.ig.url().indexOf(String(m.ttPort)) < 0 && a.pages.ig.url().indexOf(String(m.igPort)) >= 0, a.pages.tt.url() + ' | ' + a.pages.ig.url());
       ck('4 tâches faites (3 TikTok + 1 Instagram)', bot.stats.done === 4, 'faites=' + bot.stats.done);
       const fl = m.events.filter(e => e.type === 'follow' && e.net === 'tiktok').map(e => e.h).sort();
       ck('Suivre TikTok fait sur tf1 et tf2', JSON.stringify(fl) === '["tf1","tf2"]', JSON.stringify(fl));

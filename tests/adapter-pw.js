@@ -3,8 +3,8 @@
 const PS = require('../core/pagescript.js');
 
 class PWAdapter {
-  constructor(prPage, igPage, clock) {
-    this.pages = { pr: prPage, ig: igPage }; this.cur = 'pr'; this.scale = clock || 10; this.v = Date.now(); this.clicksLog = [];
+  constructor(prPage, igPage, clock, ttPage) {
+    this.pages = { pr: prPage, ig: igPage, tt: ttPage || igPage }; this.cur = 'pr'; this.scale = clock || 10; this.v = Date.now(); this.clicksLog = [];
   }
   now() { return this.v; }
   async sleep(ms) { this.v += ms; await new Promise(r => setTimeout(r, Math.max(1, ms / this.scale))); }

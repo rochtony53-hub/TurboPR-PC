@@ -17,6 +17,7 @@ const path = require('path');
 const fs = require('fs');
 const cp = require('child_process');
 const { EventEmitter } = require('events');
+const NAMES = { pr: 'PR.SOCIAL', ig: 'Instagram', tt: 'TikTok' };
 const DS = require('./datasaver.js');
 
 // ------------------------------------------------------------------ WebSocket client minimal (RFC 6455)
@@ -161,8 +162,8 @@ class ChromeManager extends EventEmitter {
   /** opt : { port, profileDir, exe, prUrl, igUrl, prMatch, igMatch, log, extraArgs, spawn, gate, singleUrl } ; gate() renvoie un message d'erreur si la licence n'est pas active */
   constructor(opt) {
     super();
-    this.o = Object.assign({ port: 9223, prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', prMatch: 'pr.social', igMatch: ['instagram.com', 'tiktok.com'], extraArgs: [], log: () => {}, spawn: cp.spawn, gate: null, singleUrl: false }, opt || {});
-    this.client = null; this.tabs = { pr: null, ig: null }; this.capture = false; this.newWins = []; this.known = new Map(); this.gone = new Set(); this.proc = null; this.lastError = '';
+    this.o = Object.assign({ port: 9223, prUrl: 'https://pr.social/tasks', igUrl: 'https://www.instagram.com/', ttUrl: 'https://www.tiktok.com/', prMatch: 'pr.social', igMatch: 'instagram.com', ttMatch: 'tiktok.com', extraArgs: [], log: () => {}, spawn: cp.spawn, gate: null, singleUrl: false }, opt || {});
+    this.client = null; this.tabs = { pr: null, ig: null, tt: null }; this.capture = false; this.newWins = []; this.known = new Map(); this.gone = new Set(); this.proc = null; this.lastError = '';
   }
   log(m) { try { this.o.log(m); } catch (e) { /* ignore */ } }
 
@@ -198,7 +199,7 @@ class ChromeManager extends EventEmitter {
     this.client = await CdpClient.connect(v.webSocketDebuggerUrl);
     this.browserName = v.Browser || '';
     this.client.on('event', e => this._onEvent(e));
-    this.client.on('close', () => { this.tabs = { pr: null, ig: null }; this.log('Connexion à Chrome perdue'); this.emit('disconnected'); });
+    this.client.on('close', () => { this.tabs = { pr: null, ig: null, tt: null }; this.log('Connexion à Chrome perdue'); this.emit('disconnected'); });
     await this.client.send('Target.setDiscoverTargets', { discover: true });
     const { targetInfos } = await this.client.send('Target.getTargets');
     targetInfos.filter(t => t.type === 'page').forEach(t => this.known.set(t.targetId, t));
@@ -206,14 +207,14 @@ class ChromeManager extends EventEmitter {
     return this.status();
   }
 
-  _match(k, url) { return [].concat(k === 'pr' ? this.o.prMatch : this.o.igMatch).some(m => String(url || '').indexOf(m) >= 0); }      // prMatch : un texte ou une liste (PR.SOCIAL / TurboAbonnes)
+  _match(k, url) { return [].concat(k === 'pr' ? this.o.prMatch : k === 'tt' ? this.o.ttMatch : this.o.igMatch).some(m => String(url || '').indexOf(m) >= 0); }      // prMatch : un texte ou une liste (PR.SOCIAL / TurboAbonnes)
   /** Un onglet manquant est cree DIRECTEMENT sur l'adresse voulue (url) : creer une page vide puis la naviguer provoque une course (la page reste blanche). */
   async _ensureTab(k, url) {
     const cur = this.tabs[k];
     if (cur && this.known.has(cur.targetId)) return cur;
     for (let attempt = 0; attempt < 3; attempt++) {
       let info = null, created = false;
-      for (const t of this.known.values()) { if (t.type === 'page' && !this.gone.has(t.targetId) && !this.newWins.some(w => w.id === t.targetId) && this._match(k, t.url) && !(this.tabs.pr && this.tabs.pr.targetId === t.targetId) && !(this.tabs.ig && this.tabs.ig.targetId === t.targetId)) { info = t; break; } }
+      for (const t of this.known.values()) { if (t.type === 'page' && !this.gone.has(t.targetId) && !this.newWins.some(w => w.id === t.targetId) && this._match(k, t.url) && !Object.values(this.tabs).some(x => x && x.targetId === t.targetId)) { info = t; break; } }
       if (!info) {
         const r = await this.client.send('Target.createTarget', { url: url || 'about:blank' });
         info = { targetId: r.targetId, type: 'page', url: url || 'about:blank' }; this.known.set(r.targetId, info); created = true;
@@ -222,10 +223,10 @@ class ChromeManager extends EventEmitter {
       try { a = await this.client.send('Target.attachToTarget', { targetId: info.targetId, flatten: true }); }
       catch (e) { if (/No target with given id/i.test(e.message)) { this.known.delete(info.targetId); this.gone.add(info.targetId); continue; } throw e; }   // entree perimee (onglet deja ferme)
       this.tabs[k] = { targetId: info.targetId, sessionId: a.sessionId };
-      this.log('Onglet ' + (k === 'pr' ? 'PR.SOCIAL' : 'Instagram') + (created ? ' ouvert' : ' attaché'));
+      this.log('Onglet ' + NAMES[k] + (created ? ' ouvert' : ' attaché'));
       return this.tabs[k];
     }
-    throw new Error('Impossible d’ouvrir l’onglet ' + (k === 'pr' ? 'PR.SOCIAL' : 'Instagram') + ' dans Chrome');
+    throw new Error('Impossible d’ouvrir l’onglet ' + NAMES[k] + ' dans Chrome');
   }
 
   _onEvent(e) {
@@ -241,10 +242,10 @@ class ChromeManager extends EventEmitter {
       const w = this.newWins.find(x => x.id === ti.targetId); if (w) w.url = ti.url || w.url;
     } else if (e.method === 'Target.targetDestroyed') {
       this.known.delete(p.targetId); this.gone.add(p.targetId);
-      for (const k of ['pr', 'ig']) if (this.tabs[k] && this.tabs[k].targetId === p.targetId) { this.tabs[k] = null; this.log('Onglet ' + (k === 'pr' ? 'PR.SOCIAL' : 'Instagram') + ' fermé'); }
+      for (const k of ['pr', 'ig', 'tt']) if (this.tabs[k] && this.tabs[k].targetId === p.targetId) { this.tabs[k] = null; this.log('Onglet ' + NAMES[k] + ' fermé'); }
       this.newWins = this.newWins.filter(x => x.id !== p.targetId);
     } else if (e.method === 'Target.detachedFromTarget') {
-      for (const k of ['pr', 'ig']) if (this.tabs[k] && this.tabs[k].sessionId === p.sessionId) this.tabs[k] = { targetId: this.tabs[k].targetId, sessionId: '' };
+      for (const k of ['pr', 'ig', 'tt']) if (this.tabs[k] && this.tabs[k].sessionId === p.sessionId) this.tabs[k] = { targetId: this.tabs[k].targetId, sessionId: '' };
     }
   }
 
@@ -253,11 +254,11 @@ class ChromeManager extends EventEmitter {
   async setSaver(on) {
     this.saver = !!on;
     if (!this.isConnected()) return;
-    for (const k of ['ig', 'pr']) {
+    for (const k of this.tabs && this.tabs.tt ? ['ig', 'pr', 'tt'] : ['ig', 'pr']) {
       try {
         const t = await this._tab(k);
         await this.client.send('Network.enable', {}, t.sessionId, 4000);
-        await this.client.send('Network.setBlockedURLs', { urls: on ? DS.blockedPatterns(k === 'ig') : [] }, t.sessionId, 4000);
+        await this.client.send('Network.setBlockedURLs', { urls: on ? DS.blockedPatterns(k !== 'pr') : [] }, t.sessionId, 4000);
       } catch (e) { this.log('Économiseur de données : ' + k + ' non appliqué (' + e.message + ')'); }
     }
     if (on) this.log('Économiseur de données : images Instagram et vidéos coupées');
@@ -269,7 +270,7 @@ class ChromeManager extends EventEmitter {
     for (const w of this.newWins) {
       if (!w.url || w.url === 'about:blank') { if (Date.now() - w.at < 4000) { keep.push(w); continue; } }
       else out.push(w.url);
-      if ((this.tabs.pr && this.tabs.pr.targetId === w.id) || (this.tabs.ig && this.tabs.ig.targetId === w.id)) continue;      // jamais fermer un de NOS onglets
+      if (Object.values(this.tabs).some(x => x && x.targetId === w.id)) continue;      // jamais fermer un de NOS onglets
       this.gone.add(w.id); this.known.delete(w.id);                   // onglet en cours de fermeture : ne jamais l'adopter comme onglet du bot
       try { await this.client.send('Target.closeTarget', { targetId: w.id }); } catch (e) { /* deja ferme */ }
     }
@@ -279,7 +280,7 @@ class ChromeManager extends EventEmitter {
   async _tab(k, url) {
     if (!this.isConnected()) throw new Error('Chrome n’est pas connecté');
     let t = this.tabs[k];
-    if (!t) t = await this._ensureTab(k, url);
+    if (!t) t = await this._ensureTab(k, url || (k === 'tt' ? this.o.ttUrl : ''));
     if (!t.sessionId) { const a = await this.client.send('Target.attachToTarget', { targetId: t.targetId, flatten: true }); t.sessionId = a.sessionId; }
     return t;
   }
@@ -308,10 +309,10 @@ class ChromeManager extends EventEmitter {
 
   status() {
     const tab = k => { const t = this.tabs[k]; if (!t) return null; const i = this.known.get(t.targetId) || {}; return { url: i.url || '', title: i.title || '' }; };
-    return { connected: this.isConnected(), browser: this.browserName || '', port: this.o.port, pr: tab('pr'), ig: tab('ig'), error: this.lastError };
+    return { connected: this.isConnected(), browser: this.browserName || '', port: this.o.port, pr: tab('pr'), ig: tab('ig'), tt: tab('tt'), error: this.lastError };
   }
   /** Se deconnecte (Chrome reste ouvert). */
-  disconnect() { if (this.client) { try { this.client.close(); } catch (e) { /* ignore */ } } this.client = null; this.tabs = { pr: null, ig: null }; this.newWins = []; }
+  disconnect() { if (this.client) { try { this.client.close(); } catch (e) { /* ignore */ } } this.client = null; this.tabs = { pr: null, ig: null, tt: null }; this.newWins = []; }
   /** Ferme aussi le navigateur. */
   async quitBrowser() { try { if (this.client) await this.client.send('Browser.close', {}, '', 3000); } catch (e) { /* ferme */ } this.disconnect(); }
 }

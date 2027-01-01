@@ -13,7 +13,7 @@
   function ChromeAdapter(io, opt) {
     opt = opt || {};
     this.io = io; this.saver = opt.saver !== false; this.cursor = opt.cursor !== false; this.wheel = opt.wheel !== false; this.speed = opt.speed || 1; this.wheelLog = 0; this.wheelFallback = 0; this.scale = opt.scale || 1; this.rnd = opt.rnd || Math.random; this.ui = opt.ui || null;
-    this.v = Date.now(); this.pos = { pr: null, ig: null }; this.clicksLog = []; this.cfSeen = 0;
+    this.v = Date.now(); this.pos = { pr: null, ig: null, tt: null }; this.clicksLog = []; this.cfSeen = 0;
   }
   var P = ChromeAdapter.prototype;
 
@@ -31,10 +31,12 @@
     if (this.saver && this.io.setSaver) { try { await this.io.setSaver(true); } catch (e) { /* l'economiseur est facultatif */ } }
   };
   P.end = async function () { try { await this.io.setCapture(false); } catch (e) { /* ignore */ } if (this.io.setSaver) { try { await this.io.setSaver(false); } catch (e) { /* ignore */ } } await this._hideCursors(); };
-  P._hideCursors = async function () { for (var k in this.pos) { this.pos[k] = null; try { await this._ev(k, PS.call('cursorHide')); } catch (e) { /* page fermee */ } } };
+  P._hideCursors = async function () { for (var k in this.pos) { this.pos[k] = null; if (k === 'tt' && !this.usedTt) continue;      // l'onglet TikTok n'est jamais ouvert juste pour cacher un curseur
+       try { await this._ev(k, PS.call('cursorHide')); } catch (e) { /* page fermee */ } } };
 
   /** Commande CDP ; les erreurs de connexion / de licence sont « fatales » (le bot s'arrete avec un message clair). */
   P._send = async function (tab, method, params, timeoutMs) {
+    if (tab === 'tt') this.usedTt = true;
     try { return await this.io.send(tab, method, params, timeoutMs); }
     catch (e) {
       var m = e && e.message ? e.message : String(e);

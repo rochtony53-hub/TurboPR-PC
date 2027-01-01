@@ -22,21 +22,22 @@ const { makeElectron } = require('./fake-electron.js');
   {
     const m = await startMocks({}); const { E, win, log } = makeElectron(browser);
     let gateMsg = '';
-    const mgr = new EmbeddedManager({ electron: E, getWindow: () => win, prUrl: m.prUrl, igUrl: m.igUrl, gate: () => gateMsg, version: '33.2.1' });
+    const mgr = new EmbeddedManager({ electron: E, getWindow: () => win, prUrl: m.prUrl, igUrl: m.igUrl, ttUrl: 'http://127.0.0.1:' + m.ttPort + '/', gate: () => gateMsg, version: '33.2.1' });
     ck('avant ouverture : non connecté', !mgr.isConnected() && (await mgr.alive()));
     let e = null; try { await mgr.send('pr', 'Runtime.evaluate', { expression: '1' }); } catch (x) { e = x.message; }
     ck('commande avant ouverture : refusée (« pas connecté »)', /pas connecté/.test(e || ''), e);
     const r1 = await mgr.launch();
-    ck('ouverture : 2 vues créées, ajoutées à la fenêtre', r1.reused === false && win.children.length === 2 && log.views.length === 2);
-    ck('partitions persistantes distinctes (connexions gardées)', log.parts[0] === 'persist:prsocial' && log.parts[1] === 'persist:instagram', log.parts.join());
+    ck('ouverture : 3 vues créées (PR.SOCIAL, Instagram, TikTok), ajoutées à la fenêtre', r1.reused === false && win.children.length === 3 && log.views.length === 3);
+    ck('partitions persistantes distinctes (connexions gardées)', log.parts[0] === 'persist:prsocial' && log.parts[1] === 'persist:instagram' && log.parts[2] === 'persist:tiktok', log.parts.join());
+    ck('TikTok : vue à part, pas encore chargée (chargement à la première utilisation)', log.views.length === 3 && !/127\.0\.0\.1/.test(mgr._wc('tt').getURL() || ''));
     ck('vues isolées : sandbox, pas de node, pas de précharge, pas de gel en arrière-plan', log.views.every(v => v.opts.webPreferences.sandbox === true && v.opts.webPreferences.nodeIntegration === false && v.opts.webPreferences.contextIsolation === true && v.opts.webPreferences.backgroundThrottling === false && !v.opts.webPreferences.preload));
-    ck('permissions caméra / micro / notifications refusées', log.perms === 2);
-    ck('2e ouverture : réutilisée (rien de recréé)', (await mgr.launch()).reused === true && win.children.length === 2);
+    ck('permissions caméra / micro / notifications refusées', log.perms === 3);
+    ck('2e ouverture : réutilisée (rien de recréé)', (await mgr.launch()).reused === true && win.children.length === 3);
     await Promise.all(log.views.map(v => v.ready)); await wait(600);
     const st = await mgr.attach();
     ck('attache : connecté, 2 pages, version affichée', st.connected && st.pr && st.ig && /Chromium intégré 33\.2\.1/.test(st.browser) && st.embedded === true, JSON.stringify(st));
     ck('PR.SOCIAL et Instagram chargés dans leurs vues', /\/tasks$/.test(st.pr.url) && st.ig.url.indexOf(String(m.igPort)) > 0, st.pr.url + ' | ' + st.ig.url);
-    ck('débogueur attaché une fois par vue', log.attached === 2, String(log.attached));
+    ck('débogueur attaché une fois par vue', log.attached === 3, String(log.attached));
     // disposition : vue active à l'écran, l'autre hors écran (reste vivante)
     mgr.layout({ x: 420, y: 130, width: 860, height: 520 }, true);
     const [vp, vi] = log.views;
@@ -44,6 +45,13 @@ const { makeElectron } = require('./fake-electron.js');
     ck('Instagram hors écran (mêmes dimensions, jamais masqué)', vi.bounds.x >= OFF && vi.bounds.width === 860 && vi.bounds.height === 520, JSON.stringify(vi.bounds));
     await mgr.activate('ig');
     ck('activation d’Instagram : échange des vues', vi.bounds.x === 420 && vp.bounds.x >= OFF);
+    await mgr.activate('tt');
+    const vt = log.views[2];
+    ck('activation de TikTok : vue à l’écran, les autres hors écran', vt.bounds.x === 420 && vp.bounds.x >= OFF && vi.bounds.x >= OFF && vt.bounds.width === 860);
+    for (let i = 0; i < 40 && !/127\.0\.0\.1/.test(mgr._wc('tt').getURL() || ''); i++) await wait(150);
+    ck('TikTok chargé à la première activation', new URL(mgr._wc('tt').getURL()).port === String(m.ttPort), mgr._wc('tt').getURL());
+    { const ua = require('../core/embedded').cleanUA('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) turbopr-pc/0.5.2 Chrome/130.0.0.0 Electron/33.2.1 Safari/537.36'); ck('agent utilisateur TikTok nettoyé (ni Electron ni nom de l’appli)', !/Electron|turbopr/i.test(ua) && /Chrome\/130/.test(ua), ua); }
+    await mgr.activate('ig');
     mgr.layout(null, false);
     ck('masqué (réglages ouverts) : les deux hors écran, taille gardée', vi.bounds.x >= OFF && vp.bounds.x >= OFF && vi.bounds.width === 860);
     mgr.layout({ x: 400, y: 100, width: 900, height: 600 }, true);
@@ -72,11 +80,11 @@ const { makeElectron } = require('./fake-electron.js');
     await mgr.send('pr', 'Runtime.evaluate', { expression: '(window.open("' + m.igUrl + 'abc", "_blank"), 1)', returnByValue: true });
     let wins = []; for (let i = 0; i < 20 && !wins.length; i++) { await wait(200); wins = await mgr.takeNewWindows(); }
     ck('nouvelle fenêtre : refusée, adresse donnée au robot', wins.length === 1 && /\/abc$/.test(wins[0]), JSON.stringify(wins));
-    ck('aucune vue supplémentaire créée', win.children.length === 2);
+    ck('aucune vue supplémentaire créée', win.children.length === 3);
     mgr.setCapture(false);
     await mgr.send('pr', 'Runtime.evaluate', { expression: '(window.open("' + m.igUrl + 'zzz", "_blank"), 1)', returnByValue: true });
     await wait(1500);
-    ck('hors tâche : une fenêtre demandée s’ouvre dans la MÊME vue (jamais de fenêtre en plus)', win.children.length === 2 && /zzz$/.test(mgr._wc('pr').getURL()), mgr._wc('pr').getURL());
+    ck('hors tâche : une fenêtre demandée s’ouvre dans la MÊME vue (jamais de fenêtre en plus)', win.children.length === 3 && /zzz$/.test(mgr._wc('pr').getURL()), mgr._wc('pr').getURL());
     // précédent / recharger
     let ok = true; try { mgr.nav('pr', 'reload'); mgr.nav('pr', 'back'); mgr.nav('ig', 'home'); } catch (x) { ok = false; }
     ck('boutons précédent / recharger / accueil sans erreur', ok);
@@ -111,8 +119,8 @@ const { makeElectron } = require('./fake-electron.js');
     ck('menu : choix inconnu refusé', /inconnu/.test(e || ''));
     // détachement : les vues restent
     mgr.disconnect();
-    ck('déconnexion du robot : les vues restent ouvertes', mgr.isConnected() && win.children.length === 2);
-    ck('re-branchement automatique du débogueur à la commande suivante', (await mgr.send('pr', 'Runtime.evaluate', { expression: '1+1', returnByValue: true })).result.value === 2 && log.attached === 3, String(log.attached));
+    ck('déconnexion du robot : les vues restent ouvertes', mgr.isConnected() && win.children.length === 3);
+    ck('re-branchement automatique du débogueur à la commande suivante', (await mgr.send('pr', 'Runtime.evaluate', { expression: '1+1', returnByValue: true })).result.value === 2 && log.attached === 4, String(log.attached));
     await mgr.quitBrowser();
     ck('fermeture : vues retirées de la fenêtre', !mgr.isConnected() && win.children.length === 0);
     m.close();
@@ -150,7 +158,7 @@ const { makeElectron } = require('./fake-electron.js');
     console.log('\n■ Navigateur intégré — ' + label + ' → faites=' + bot.stats.done + ' erreurs=' + bot.stats.errors);
     ck('aucune erreur du robot', bot.stats.errors === 0, 'erreurs=' + bot.stats.errors);
     ck('vrais clics souris envoyés par le débogueur', a.clicksLog.length >= 10, 'clics=' + a.clicksLog.length);
-    ck('aucune vue en trop à la fin', win.children.length === 2, 'vues=' + win.children.length);
+    ck('aucune vue en trop à la fin', win.children.length === 3, 'vues=' + win.children.length);
     check(m, bot);
     await mgr.quitBrowser(); m.close();
   }
@@ -160,7 +168,7 @@ const { makeElectron } = require('./fake-electron.js');
     const m = await startMocks({}); const { E, win, log } = makeElectron(browser, true);
     const mgr = new EmbeddedManager({ electron: E, getWindow: () => win, prUrl: m.prUrl, igUrl: m.igUrl, version: '22.3.27' });
     await mgr.launch();
-    ck('Electron 22 : mode BrowserView détecté, 2 vues ajoutées à la fenêtre', mgr.legacy === true && win.children.length === 2 && log.views.length === 2);
+    ck('Electron 22 : mode BrowserView détecté, 3 vues ajoutées à la fenêtre', mgr.legacy === true && win.children.length === 3 && log.views.length === 3);
     await Promise.all(log.views.map(v => v.ready)); await wait(500); await mgr.attach();
     mgr.layout({ x: 400, y: 100, width: 1100, height: 650 }, true); await wait(300);
     ck('Electron 22 : vue active à l’écran, l’autre hors écran', log.views[0].bounds.x === 400 && log.views[1].bounds.x >= OFF);

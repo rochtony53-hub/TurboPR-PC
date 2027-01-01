@@ -248,7 +248,7 @@ input.nvurl[type=text]:focus { text-overflow: clip; }
 .gh .tab { --pv: 2px; --ph: 7px; --dd: 2px; --c: 9px; font-size: 10.5px; }
 .gh .tab.ic svg { width: 11px; height: 11px; }
 .gv { flex: 1; min-height: 0; background: #05060A; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--tx3); padding: 10px; font-size: 12px; }
-.stage.multi #tPr, .stage.multi #tIg, .stage.multi #embedBar, .stage.multi #siteSeg { display: none; }
+.stage.multi #tPr, .stage.multi #tIg, .stage.multi #tTt, .stage.multi #embedBar, .stage.multi #siteSeg { display: none; }
 .gf { display: flex; align-items: center; gap: 8px; padding: 4px 9px; background: var(--bar); font: 11px var(--mono); color: var(--tx2); min-height: 38px; }
 .gf .gl { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; word-break: break-word; line-height: 1.25; }
 .gf .gc { flex: none; font-weight: 800; color: var(--tx); white-space: nowrap; }

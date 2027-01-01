@@ -23,13 +23,14 @@ try {
 const PR_URL = 'https://pr.social/tasks';
 const TB_URL = 'https://app.turboabonnes.com/tasks';           // TurboAbonnes : meme robot, chaque navigateur choisit son site
 const IG_URL = 'https://www.instagram.com/';
+const TT_URL = 'https://www.tiktok.com/';
 const siteUrl = s => (s === 'turbo' ? TB_URL : PR_URL);
 const WA_NUMBER = '261322064574';
 const TG_USER = 'afreebotelegram';
 const PRODUCT = 'TurboPR';
 const IDS = ['1', '2', '3', '4'];                                   // jusqu'a 4 navigateurs, chacun avec SON PR.SOCIAL, SON Instagram, SON robot, SES reglages (un seul jeton)
-const partsOf = (id, priv) => priv ? { pr: 'prsocial-priv-' + id, ig: 'instagram-priv-' + id }          // fenetre PRIVEE : partition sans « persist: » = en memoire seulement, effacee a la fermeture
-  : id === '1' ? { pr: 'persist:prsocial', ig: 'persist:instagram' } : { pr: 'persist:prsocial-' + id, ig: 'persist:instagram-' + id };   // le 1er garde ses connexions d'avant
+const partsOf = (id, priv) => priv ? { pr: 'prsocial-priv-' + id, ig: 'instagram-priv-' + id, tt: 'tiktok-priv-' + id }          // fenetre PRIVEE : partition sans « persist: » = en memoire seulement, effacee a la fermeture
+  : id === '1' ? { pr: 'persist:prsocial', ig: 'persist:instagram', tt: 'persist:tiktok' } : { pr: 'persist:prsocial-' + id, ig: 'persist:instagram-' + id, tt: 'persist:tiktok-' + id };   // le 1er garde ses connexions d'avant
 const profileOf = (id, priv) => path.join(userDir(), priv ? 'chrome-profile-priv-' + id : id === '1' ? 'chrome-profile' : 'chrome-profile-' + id);
 
 let win = null;
@@ -86,12 +87,12 @@ function manager(c) {
     mgrKeys[id] = key;
     const log = m => toRenderer('chrome:log', id, m), gate = () => lic.gateMessage();
     if (emb) {
-      mgr = new EmbeddedManager({ electron: { WebContentsView, BrowserView, session }, getWindow: () => win, prUrl: siteUrl(cfg.site), igUrl: IG_URL, parts: partsOf(id, cfg.priv), priv: cfg.priv,
+      mgr = new EmbeddedManager({ electron: { WebContentsView, BrowserView, session }, getWindow: () => win, prUrl: siteUrl(cfg.site), igUrl: IG_URL, ttUrl: TT_URL, parts: partsOf(id, cfg.priv), priv: cfg.priv,
         log, gate, version: process.versions.chrome || '' });
       mgr.on('state', s => toRenderer('embed:state', id, s));
       const pl = pendingLayouts[id]; if (pl) mgr.layout(pl.rect, pl.show);
     } else {
-      mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, prefer: cfg.prefer, profileDir: profileOf(id, cfg.priv), extraArgs: cfg.priv ? ['--incognito', '--inprivate'] : [], prUrl: siteUrl(cfg.site), prMatch: ['pr.social', 'turboabonnes.com'], igUrl: IG_URL, log, gate });
+      mgr = new ChromeManager({ port: cfg.port, custom: cfg.custom, prefer: cfg.prefer, profileDir: profileOf(id, cfg.priv), extraArgs: cfg.priv ? ['--incognito', '--inprivate'] : [], prUrl: siteUrl(cfg.site), prMatch: ['pr.social', 'turboabonnes.com'], igUrl: IG_URL, ttUrl: TT_URL, log, gate });
     }
     mgr.on('disconnected', () => toRenderer('chrome:disconnected', id));
     mgrs[id] = mgr;
@@ -100,13 +101,13 @@ function manager(c) {
   return mgr;
 }
 const need = id => { const m = mgrs[idOf(id)]; if (!m) throw new Error('Le navigateur n’est pas connecté : cliquez sur « Ouvrir le navigateur »'); return m; };
-const tabOf = t => (t === 'ig' ? 'ig' : 'pr');
+const tabOf = t => (t === 'ig' || t === 'tt' ? t : 'pr');
 
 h('chrome:open', async c => { const m = manager(c); await m.launch(); return m.attach(); });          // ouvre (ou reutilise) le navigateur puis s'y connecte
 h('chrome:attach', async c => manager(c).attach());
 h('chrome:status', async c => { const m = manager(c); return { alive: await m.alive(), ...m.status() }; });
 h('chrome:send', async (id, tab, method, params, timeoutMs) => {
-  if (tab !== 'pr' && tab !== 'ig') throw new Error('onglet inconnu');
+  if (tab !== 'pr' && tab !== 'ig' && tab !== 'tt') throw new Error('onglet inconnu');
   if (typeof method !== 'string' || !/^[A-Z][A-Za-z]+\.[a-zA-Z]+$/.test(method)) throw new Error('commande refusée');
   return need(id).send(tab, method, params || {}, timeoutMs);
 });
@@ -190,7 +191,7 @@ function start() {
   if (app.requestSingleInstanceLock && !app.requestSingleInstanceLock()) { app.quit(); return; }       // une seule fenetre : la 2e relance ramene la 1re devant
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
-    for (const id of IDS) for (const p of [partsOf(id).pr, partsOf(id).ig, partsOf(id, true).pr, partsOf(id, true).ig]) {
+    for (const id of IDS) for (const p of [partsOf(id).pr, partsOf(id).ig, partsOf(id).tt, partsOf(id, true).pr, partsOf(id, true).ig, partsOf(id, true).tt]) {
       const ses = session.fromPartition(p);
       ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));      // camera, micro, notifications, localisation : refuses
     }
@@ -203,4 +204,4 @@ function start() {
 }
 start();
 
-module.exports = { PR_URL, TB_URL, IG_URL, WA_NUMBER, TG_USER, IDS, partsOf, cfgOf, requestMessage };
+module.exports = { PR_URL, TB_URL, IG_URL, TT_URL, WA_NUMBER, TG_USER, IDS, partsOf, cfgOf, requestMessage };

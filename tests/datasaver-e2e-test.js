@@ -15,7 +15,7 @@ function ck(name, cond, extra) { if (cond) pass++; else { fail++; console.log(' 
     const mgr = new EmbeddedManager({ electron: E, getWindow: () => win, prUrl: 'about:blank', igUrl: 'about:blank', gate: () => '', version: '33.2.1' });
     await mgr.launch();
     const parts = Object.keys(log.ses);
-    ck('un filtre de requêtes par partition (2)', parts.length === 2 && parts.every(p => typeof log.ses[p].wr === 'function'), parts.join(','));
+    ck('un filtre de requêtes par partition (3 : PR.SOCIAL, Instagram, TikTok)', parts.length === 3 && parts.every(p => typeof log.ses[p].wr === 'function'), parts.join(','));
     const igPart = parts.find(p => /ig|insta/i.test(p)) || parts[1];
     const run = (p, d) => new Promise(r => log.ses[p].wr(d, res => r(res.cancel)));
     const img = { url: 'https://scontent-cdg4-1.cdninstagram.com/v/t51/1_n.jpg', resourceType: 'image' };
@@ -37,7 +37,9 @@ function ck(name, cond, extra) { if (cond) pass++; else { fail++; console.log(' 
     const blk = sent.filter(x => x[0] === 'Network.setBlockedURLs');
     ck('CDP : 2 onglets reçoivent des motifs à bloquer', blk.length === 2 && blk.every(x => x[1].urls.length > 0), JSON.stringify(sent.map(x => x[0])));
     ck('CDP : Network.enable envoyé avant', sent.filter(x => x[0] === 'Network.enable').length === 2);
-    sent.length = 0; await cm.setSaver(false);
+    sent.length = 0; cm.tabs = { pr: {}, ig: {}, tt: {} }; await cm.setSaver(true);
+    ck('CDP : l’onglet TikTok (s’il existe) reçoit aussi les motifs (3 onglets)', sent.filter(x => x[0] === 'Network.setBlockedURLs').length === 3 && sent.some(x => x[2] === 'S-tt'), JSON.stringify(sent.map(x => x[2])));
+    cm.tabs = null; sent.length = 0; await cm.setSaver(false);
     ck('CDP : économiseur éteint → liste vide', sent.filter(x => x[0] === 'Network.setBlockedURLs').every(x => x[1].urls.length === 0) && sent.length === 4);
     const cm2 = Object.create(ChromeManager.prototype); cm2.log = () => {}; cm2.isConnected = () => false;
     let thrown = false; try { await cm2.setSaver(true); } catch (e) { thrown = true; }

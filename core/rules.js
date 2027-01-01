@@ -26,7 +26,12 @@
   function isVerify(t) {
     return ((t.startsWith('vérifier mon') || t.startsWith('verifier mon') || t.startsWith('consultez mon') ||
       t.startsWith('vérifiez mon') || t.startsWith('check my')) && t.length <= 40) ||
-      t === 'revérifier' || t === 'reverifier' || t === 're-vérifier';
+      t === 'revérifier' || t === 'reverifier' || t === 're-vérifier' ||
+      isVerifyCountdown(t);
+  }
+  /** Bouton « Vérifier » encore grisé avec son compte à rebours : « Vérifier dans 8 s », « Vérifier (8 s) », « Vérifier · 8s »… */
+  function isVerifyCountdown(t) {
+    return /^v[ée]rifi(er|ez)\b/.test(t) && t.length <= 40 && (t.includes(' dans ') || /\d+\s*(s|sec|secondes?)(\b|\))/.test(t));
   }
   function isWaitBtn(t) { return t.includes(' dans '); }
   function isNext(t) {

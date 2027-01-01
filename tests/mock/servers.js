@@ -7,7 +7,7 @@ const { turboPage } = require('./turbo.js');
 function startMocks(opt) {
   opt = Object.assign({ sideUnlit: false, sideNever: false, pageSize: 5, busyFirst: false, nextOpens: false, norole: false, igLogin: false, flaky: false, cf: false, unavailable: [], preRunning: null, tasks: null, nav: false, startView: 'dash', emptyUntilRefresh: false, igMode: 'suivre', weirdLoads: 0, turbo: false, igReel: false, igHeartBelow: false, igPopup: false, blockFollow: false, otherKeeps: false, igLimit: 0, knowSheet: false, restricted: [], turboTrunc: false, turboNoTitle: false, pagerBlank: false, turboTall: false, verifyHist: false, ttLogin: false, ttNoState: false, ttCookie: false, ttVideoDelay: 0, startCloses: false, bannerDelay: 0, ghostBanner: false }, opt || {});
   const S = { events: [], igFollowed: new Set(), igLiked: new Set(), tasks: [], igLoggedIn: !opt.igLogin, busyDone: new Set(), flakyDone: new Set(), refreshes: 0, fromHistory: false, headerSuivreClicks: 0, suggestSuivreClicks: 0, paidClicks: 0, cf: !!opt.cf, limitSeen: 0 };
-  const ev = (type, d) => S.events.push(Object.assign({ type }, d || {}));
+  const ev = (type, d) => S.events.push(Object.assign({ type, at: Date.now() }, d || {}));
   const defaults = [
     { id: 1, kind: 'comment', net: 'instagram', handle: 'c1', places: 5, reward: 0.0057 },
     { id: 2, kind: 'follow', net: 'tiktok', handle: 't1', places: 3, reward: 0.0040 },
@@ -137,7 +137,7 @@ function renderDetail(){
     h+='<div class="linkcard" id="lk"><span>www.instagram.com/'+(t.kind==='like'?'p/'+t.post:t.handle)+'…</span><span class="ic"><svg aria-label="Ouvrir le lien" width="18" height="18"><rect width="14" height="14" fill="#9ab"/></svg><svg aria-label="Copier le lien" width="18" height="18" id="cp"><rect width="14" height="14" fill="#789"/></svg></span></div>';
     h+='<div class="card"><b>'+c2[0]+'</b><span>'+c2[1]+'</span></div>';
     if(st==='busy')h+='<div class="msg">Le service de vérification est occupé. Réessayez dans un instant.</div>';
-    h+='<button class="primary" id="vf">'+(st==='busy'?'Revérifier':'Vérifier mon '+noun)+'</button>';
+    ${opt.vCount ? "const rem=Math.ceil(((t.startedAt||0)+" + (opt.vCount * 1000) + "-Date.now())/1000);if(st==='running'&&rem>0){h+='<button class=\"primary\" id=\"vfw\" disabled>Vérifier dans '+rem+' s</button>';setTimeout(render,400);}else " : ''}h+='<button class="primary" id="vf">'+(st==='busy'?'Revérifier':'Vérifier mon '+noun)+'</button>';
     h+='<div class="links"><a id="cn">Annuler la tâche</a><a id="br">Le lien ne fonctionne pas</a></div>';
   } else if(st==='verifying'){
     h+='<div><span class="badge">En vérification</span></div><div class="card"><b>Nous vérifions nous-mêmes. Aucune capture d\\'écran n\\'est nécessaire.</b><span>La vérification prend généralement jusqu\\'à 10 min.</span></div><div class="sub">La récompense est ajoutée à votre solde après approbation.</div>';
@@ -208,6 +208,7 @@ load();
     if (u.pathname === '/api/link') { ev('link-open', { id: t.id }); return json(res, { url: igUrlOf(t) }); }
     if (u.pathname === '/api/verify') {
       const did = t.kind === 'follow' ? S.igFollowed.has(t.handle) : S.igLiked.has(t.post);
+      if (opt.vCount && Date.now() < t.startedAt + opt.vCount * 1000) { ev('EARLY-VERIFY', { id: t.id }); return json(res, { state: 'busy' }); }
       if (!did) ev('VERIFY-WITHOUT-ACTION', { id: t.id });
       if (opt.busyFirst && !S.busyDone.has(t.id)) { S.busyDone.add(t.id); ev('verify-busy', { id: t.id }); t.status = 'busy'; return json(res, { state: 'busy' }); }
       t.status = 'verifying'; ev('verify', { id: t.id, kind: t.kind, did }); return json(res, { state: 'verifying' });
