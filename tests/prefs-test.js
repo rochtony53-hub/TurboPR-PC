@@ -128,5 +128,14 @@ t('botOptions transmet maxPerHour', P.botOptions({ maxPerHour: 50 }, 0).maxPerHo
   t('rules : 3 / limite 2 → 20 min (2 places à libérer)', R.hourWaitMs(st, 2, T) === 20 * M);
   t('rules : > 60 min et dates futures ignorées', R.hourCount([T - 61 * M, T - 59 * M, T + 3600000 * 5], T) === 1);
   t('rules : horloge', R.clockText(725000) === '12 min 05 s' && R.clockText(45000) === '45 s'); }
+// ---- 0.6.2 : 4 flux independants (Instagram Suivre / J'aime, TikTok Suivre / J'aime)
+t('4 flux actifs par defaut', (function () { const n = P.normalize({}); return n.igFollow && n.igLike && n.ttFollow && n.ttLike; })());
+t('flux independants : TikTok › Suivre coupe seul', (function () { const o = P.botOptions({ ttFollow: false }); return o.igFollow && o.igLike && !o.ttFollow && o.ttLike && o.netTt === true && o.follow === true && o.like === true; })());
+t('TikTok › Suivre + J’aime coupes = réseau TikTok coupe', (function () { const o = P.botOptions({ ttFollow: false, ttLike: false }); return o.netTt === false && o.netIg === true; })());
+t('Instagram › Suivre seul coupe : « follow » reste vrai grace à TikTok', (function () { const o = P.botOptions({ igFollow: false }); return o.follow === true && !o.igFollow && o.igLike; })());
+t('les 4 coupes : follow et like faux', (function () { const o = P.botOptions({ igFollow: false, igLike: false, ttFollow: false, ttLike: false }); return !o.follow && !o.like && !o.netIg && !o.netTt; })());
+t('anciens réglages convertis : reseau Instagram coupe + type J’aime coupe', (function () { const n = P.normalize({ netIg: false, netTt: true, kindLike: false }); return !n.igFollow && !n.igLike && n.ttFollow && !n.ttLike; })());
+t('anciens réglages : TikTok coupe → Instagram garde ses 2 types', (function () { const n = P.normalize({ netTt: false }); return n.igFollow && n.igLike && !n.ttFollow && !n.ttLike; })());
+t('flux non booleen -> defaut', P.normalize({ ttLike: 'x' }).ttLike === true);
 console.log('prefs : ' + ok + ' ok / ' + ko + ' echec');
 process.exit(ko ? 1 : 0);

@@ -19,7 +19,8 @@
     testMode: false,         // mode test : verifie, n'envoie rien
     netIg: true,             // reseau Instagram
     netTt: true,             // reseau TikTok (Suivre / J'aime) : depuis 0.5.2
-    kindFollow: true, kindLike: true,
+    kindFollow: true, kindLike: true,   // (anciens reglages, deduits des 4 cases ci-dessous)
+    igFollow: true, igLike: true, ttFollow: true, ttLike: true,   // 4 flux INDEPENDANTS : Instagram (Suivre, J'aime) · TikTok (Suivre, J'aime) — depuis 0.6.2, comme le menu HUD de l'APK
     mode: 'embedded',        // 'embedded' (navigateur INTEGRE, defaut) | 'chrome' (Chrome / Edge / Brave reel, au choix)
     browser: 'auto',         // mode 'chrome' : 'auto' | 'chrome' | 'edge' | 'brave' | 'custom' (chemin dans browserPath)
     rev: 4,                  // version du format : 3 = navigateur integre par defaut ; 4 = vitesse Éclair ×3 par defaut (reglages d'avant : une fois)
@@ -65,7 +66,10 @@
     r.dataSaver = bool(o.dataSaver, D.dataSaver);
     r.cursor = bool(o.cursor, D.cursor); r.preview = bool(o.preview, D.preview); r.notif = bool(o.notif, D.notif);
     r.testMode = bool(o.testMode, D.testMode); r.netIg = bool(o.netIg, D.netIg); r.netTt = bool(o.netTt, D.netTt);
-    r.kindFollow = bool(o.kindFollow, D.kindFollow); r.kindLike = bool(o.kindLike, D.kindLike);
+    // 4 flux independants ; reglages d'avant 0.6.2 (reseau + type) : convertis une fois (Instagram/TikTok actif ET type coche)
+    var nI = bool(o.netIg, D.netIg), nT = bool(o.netTt, D.netTt), kF = bool(o.kindFollow, D.kindFollow), kL = bool(o.kindLike, D.kindLike);
+    r.igFollow = bool(o.igFollow, nI && kF); r.igLike = bool(o.igLike, nI && kL); r.ttFollow = bool(o.ttFollow, nT && kF); r.ttLike = bool(o.ttLike, nT && kL);
+    r.netIg = r.igFollow || r.igLike; r.netTt = r.ttFollow || r.ttLike; r.kindFollow = r.igFollow || r.ttFollow; r.kindLike = r.igLike || r.ttLike;
     r.mode = o.mode === 'chrome' ? 'chrome' : 'embedded';
     r.browser = ['auto', 'chrome', 'edge', 'brave', 'custom'].indexOf(o.browser) >= 0 ? o.browser : 'auto';
     r.rev = 4;
@@ -85,7 +89,8 @@
     return {
       siteName: site.name, prUrl: site.url, prHost: site.host,
       netIg: p.netIg, netTt: p.netTt,
-      follow: (p.netIg || p.netTt) && p.kindFollow, like: (p.netIg || p.netTt) && p.kindLike,
+      igFollow: p.igFollow, igLike: p.igLike, ttFollow: p.ttFollow, ttLike: p.ttLike,
+      follow: p.igFollow || p.ttFollow, like: p.igLike || p.ttLike,
       speed: speedMult(p.speed), minGap: p.minGap, maxGap: p.maxGap,
       pauseEvery: p.pauseEvery, pauseMin: p.pauseMin, pauseMax: p.pauseMax,
       maxPerDay: p.maxPerDay, maxPerHour: p.maxPerHour, dayDone: dayDone | 0

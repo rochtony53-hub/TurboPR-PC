@@ -80,7 +80,6 @@
   Array.prototype.forEach.call(document.querySelectorAll('#nav button'), function (b) { b.onclick = function () { showView(b.getAttribute('data-view')); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (b) { b.onclick = function () { showView('bot'); }; });
   $('licChip').onclick = function () { showView('license'); };
-  $('bLogMore').onclick = function () { showView('log'); };
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && view !== 'bot') showView('bot'); });
 
   // ================================================================ apparence (commune à tous les navigateurs : mémorisée avec le 1er)
@@ -96,7 +95,7 @@
 
   // ================================================================ réglages (mêmes que l'APK ; propres à chaque navigateur)
   var NUM = { sMinGap: 'minGap', sMaxGap: 'maxGap', sPauseEvery: 'pauseEvery', sPauseMin: 'pauseMin', sPauseMax: 'pauseMax', sMaxDay: 'maxPerDay', sMaxHour: 'maxPerHour', sPort: 'port' };
-  var CHK = { sNetIg: 'netIg', sNetTt: 'netTt', rkTt: 'netTt', sKindFollow: 'kindFollow', sKindLike: 'kindLike', sCursor: 'cursor', sPreview: 'preview', sNotif: 'notif', sSaver: 'dataSaver', sTest: 'testMode', rkFollow: 'kindFollow', rkLike: 'kindLike' };
+  var CHK = { sIgFollow: 'igFollow', sIgLike: 'igLike', sTtFollow: 'ttFollow', sTtLike: 'ttLike', rkIgFollow: 'igFollow', rkIgLike: 'igLike', rkTtFollow: 'ttFollow', rkTtLike: 'ttLike', sCursor: 'cursor', sPreview: 'preview', sNotif: 'notif', sSaver: 'dataSaver', sTest: 'testMode' };
 
   function fillSettings() {
     var p = P(), id;
@@ -185,10 +184,8 @@
 
   function renderLogs(lines) {
     var txt = lines.join('\n');
-    [['logBox', txt], ['conBox', lines.slice(-9).join('\n')]].forEach(function (a) {
-      var b = $(a[0]), atEnd = b.scrollTop + b.clientHeight >= b.scrollHeight - 30;
-      b.textContent = a[1]; if (atEnd) b.scrollTop = b.scrollHeight;
-    });
+    var b = $('logBox'), atEnd = b.scrollTop + b.clientHeight >= b.scrollHeight - 30;        // le journal n'est plus que dans la page « Journal » (plus de console sur la page Robot)
+    b.textContent = txt; if (atEnd) b.scrollTop = b.scrollHeight;
   }
   var IDLE = new window.PRBot.Bot({ now: Date.now, sleep: function () { return Promise.resolve(); } }, {}).state();
   function paintDay() {
@@ -251,7 +248,7 @@
     inst = inst || I();
     if (inst.starting || runningOf(inst)) return;
     var p = inst.P();
-    if ((!p.netIg && !p.netTt) || (!p.kindFollow && !p.kindLike)) { if (isSel(inst)) $('lcdStatus').textContent = 'Cochez au moins « Abonnement » ou « J\'aime »'; return; }
+    if (!(p.igFollow || p.igLike || p.ttFollow || p.ttLike)) { if (isSel(inst)) $('lcdStatus').textContent = 'Cochez au moins un flux (Instagram / TikTok › Suivre ou J\'aime)'; return; }
     inst.starting = true; if (isSel(inst)) $('bStart').disabled = true;
     try {
       var li = await refreshLicense();

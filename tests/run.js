@@ -36,6 +36,7 @@ function forbidden(m) {
   ck('jamais « Le lien ne fonctionne pas »', m.count('BROKEN-LINK-CLICKED') === 0);
   ck('jamais le « Suivre » de l’en-tête d’une publication (tâche J’aime)', m.count('HEADER-SUIVRE-CLICKED') === 0);
   ck('jamais un « Suivre » de suggestion', m.count('SUGGESTION-SUIVRE-CLICKED') === 0);
+  ck('TikTok : le robot ne se promène jamais (jamais « Message », jamais une vidéo du profil)', m.count('TT-WANDER') === 0, 'balades=' + m.count('TT-WANDER'));
   ck('jamais « Vérifier » sans avoir fait l’action Instagram', m.count('VERIFY-WITHOUT-ACTION') === 0);
 }
 const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
@@ -212,7 +213,19 @@ const starts = m => m.events.filter(e => e.type === 'start').map(e => e.id);
     ck('Instagram fait, TikTok jamais visité', bot.stats.done === 1 && m.events.filter(e => e.type === 'tt-visit').length === 0, 'faites=' + bot.stats.done);
     forbidden(m);
   } });
-  await browser.close();
+    // ---- v0.6.2 : 4 flux indépendants (comme le menu HUD de l'APK) : TikTok › Suivre décoché = ces tâches sont ignorées, TikTok › J'aime continue
+  await scenario(browser, 'Flux indépendants : TikTok › Suivre décoché, TikTok › J’aime coché', { view: WIDE, mock: { tasks: [TT[0], TT[1], TT[3]], nav: true, startView: 'tasks' }, bot: { netTt: true, ttFollow: false, ttLike: true, igFollow: true, igLike: true, follow: true, like: true, maxTasks: 1 }, check(m, bot) {
+    const st = starts(m);
+    ck('seule la tâche « J’aime TikTok » est commencée', st.length === 1 && st[0] === 12, JSON.stringify(st));
+    ck('aucun abonnement TikTok fait', m.events.filter(e => e.type === 'follow' && e.net === 'tiktok').length === 0);
+    forbidden(m);
+  } });
+  await scenario(browser, 'Flux indépendants : Instagram › Suivre décoché, TikTok › Suivre coché', { view: WIDE, mock: { tasks: [TT[2], TT[0]], nav: true, startView: 'tasks' }, bot: { netTt: true, igFollow: false, igLike: true, ttFollow: true, ttLike: true, follow: true, like: true, maxTasks: 1 }, check(m, bot) {
+    const st = starts(m);
+    ck('seule la tâche « Suivre TikTok » est commencée (pas l’abonnement Instagram)', st.length === 1 && st[0] === 11, JSON.stringify(st));
+    forbidden(m);
+  } });
+await browser.close();
   console.log(`\nPR Bot PC : ${pass} vérifications, ${fail} échec(s)`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

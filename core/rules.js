@@ -262,7 +262,9 @@
   /** Bouton « Suivre » de TikTok (jamais « Suivis » = onglet du menu, ni « Abonnements »). */
   function isTtFollow(t) { return t === 'suivre' || t === 'follow' || t === "s'abonner" || t === 'subscribe'; }
   /** Deja suivi : « Abonné(e) », « Amis », « Following », « Friends », « Demandé » (compte prive). */
-  function isTtFollowed(t) { return /^(abonn[ée]e?|abonn[ée]\(e\)|following|friends|amis|ami\(e\)|suivi(e)?|requested|demand[ée]e?|demande envoy[ée]e)$/.test(t) || t === 'abonné(e)'; }
+  function isTtFollowed(t) { return /^(abonn[ée]e?|abonn[ée]\(e\)|following|friends|amis|ami\(e\)|suivis?(\(e\))?|requested|demand[ée]e?|demande envoy[ée]e)(\s*[✓✔\u2713\u2714])?$/.test(t) || t === 'abonné(e)'; }
+  /** Bouton « Message » de l'en-tête du profil (sert de repère : le bouton Suivre/Suivis est sur la même ligne, juste à sa gauche). */
+  function isTtMessageBtn(t) { return t === 'message' || t === 'envoyer un message' || t === 'send message'; }
   /** Coeur de la VIDEO (pas celui d'un commentaire, pas « J'aime » du compteur du profil). */
   function isTtLike(t) {
     if (!t || t.length > 70) return false;
@@ -325,7 +327,7 @@
   }
 
   return {
-    netOfUrl, isTtFollow, isTtFollowed, isTtLike, isTtLiked, isTtLoginModal, isTtLoginBtn, isTtCaptcha, isTtUnavailable, isTtCookieDecline, isTtDismiss, ttSameTarget,
+    netOfUrl, isTtFollow, isTtFollowed, isTtMessageBtn, isTtLike, isTtLiked, isTtLoginModal, isTtLoginBtn, isTtCaptcha, isTtUnavailable, isTtCookieDecline, isTtDismiss, ttSameTarget,
     HOUR_MS, hourCount, hourWaitMs, clockText, igSameTarget, cloudflareKind, norm, isStart, isRecheck, isVerify, isNext, isContinue, isPrRunningBanner, isBrokenLink, isCancelTask, isConfirmCancel, isKeep, isTooFast,
     isVerifyBusy, isNoTasks, isHaveTaken, isOpenMyTasks, isOtherRunning, isOpenOther, isNoCaptureNeeded, isProofAdd, isPageInfo, isEndOfList, isStartedBadge,
     isHistoryMarker, isTasksTab, isGagnerNav, isMesTachesNav, isWorkTop, historyScore, isLinkText, kindOf, isTaskTitle, titleNet, titleKind, isPrPlaces, prHandleOf, rewardOf, isPrListHead, isPrMarker, turboListMark,

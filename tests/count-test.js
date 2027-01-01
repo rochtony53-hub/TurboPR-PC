@@ -204,9 +204,8 @@ let INDEX = '';
   // ---- v0.4.2 : page Robot centrée sur le navigateur : panneaux de gauche compacts, masquables
   const stW = () => page.$eval('.stage', e => Math.round(e.getBoundingClientRect().width));
   const colW = () => page.$eval('.col-l', e => Math.round(e.getBoundingClientRect().width));
-  const conH = () => page.$eval('.con', e => Math.round(e.getBoundingClientRect().height));
-  const w1 = await stW(), cw = await colW(), ch = await conH();
-  ck('page Robot : colonne de gauche compacte (≤ 275 px), scène large (> 3× la colonne), console basse (≤ 130 px)', cw <= 275 && w1 > cw * 3 && ch <= 130, JSON.stringify([cw, w1, ch]));
+  const w1 = await stW(), cw = await colW();
+  ck('page Robot : colonne de gauche compacte (≤ 275 px), scène large (> 3× la colonne)', cw <= 275 && w1 > cw * 3, JSON.stringify([cw, w1]));
   ck('bouton « Panneaux » actif (panneaux visibles)', await page.$eval('#bPanels', e => e.classList.contains('on') && e.getAttribute('aria-pressed') === 'true'));
   await page.click('#bPanels'); await page.waitForTimeout(400);
   const w2 = await stW();

@@ -308,12 +308,15 @@ load();
     <div style="margin-top:20px;font-size:12px;color:#888">Comptes suggérés</div><div class="nv">sugg1 <button class="btn g" id="sg" style="padding:2px 8px">Suivre</button></div></div>`;
   const ttCookie = () => opt.ttCookie ? `<div class="ovl" id="ck"><div>Cookies <button class="btn g" id="ckn">Refuser tout</button> <button class="btn" id="cky">Autoriser tous les cookies</button></div></div><script>document.getElementById('ckn').onclick=()=>document.getElementById('ck').remove();document.getElementById('cky').onclick=()=>fetch('/tt/cookie-accept');</script>` : '';
   const ttLoginModal = `<div class="ovl" id="lm" role="dialog" aria-modal="true"><div><h2>Connectez-vous à TikTok</h2><button class="btn g">Continuer avec Google</button></div></div>`;
+  /** TikTok réel : APRÈS « Suivre », un carrousel « Comptes suggérés » apparaît sous l'en-tête (boutons rouges « Suivre » + gris « Suivis ») et décale toute la page. */
+  const carousel = () => `<div style="font-size:12px;color:#888">Comptes suggérés</div><div style="display:flex;gap:10px;margin:8px 0"><div class="card">a <button class="btn g sgb">Suivis</button></div><div class="card">b <button class="btn sgb">Suivre</button></div><div class="card">c <button class="btn sgb">Suivre</button></div><div class="card">d <button class="btn sgb">Suivre</button></div></div>`;
   const ttServer = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     if (u.pathname === '/tt/follow') { const h = u.searchParams.get('h'); S.igFollowed.add(h); ev('follow', { h, net: 'tiktok' }); return json(res, { ok: 1 }); }
     if (u.pathname === '/tt/like') { const p = u.searchParams.get('p'); S.igLiked.add(p); ev('like', { p, net: 'tiktok' }); return json(res, { ok: 1 }); }
     if (u.pathname === '/tt/header-suivre') { ev('HEADER-SUIVRE-CLICKED'); return json(res, {}); }
     if (u.pathname === '/tt/suggest-suivre') { ev('SUGGESTION-SUIVRE-CLICKED'); return json(res, {}); }
+    if (u.pathname === '/tt/wander') { ev('TT-WANDER', { what: u.searchParams.get('w') }); return json(res, {}); }
     if (u.pathname === '/tt/cookie-accept') { ev('COOKIE-ACCEPTED'); return json(res, {}); }
     if (u.pathname === '/tt/login-seen') { ev('tt-login-wall'); return json(res, {}); }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -335,11 +338,14 @@ load();
     }
     const already = S.igFollowed.has(h);
     return res.end(`<!doctype html><html><head><meta charset="utf-8"><title>${h} (@${h}) TikTok</title><style>${ttCss}</style></head><body>${ttSide()}<div class="main">
-      <div style="display:flex;gap:30px;align-items:center"><div style="width:110px;height:110px;border-radius:55px;background:#ccc"></div><div><h2 style="margin:0">${h}</h2><div style="margin:8px 0">${already ? '<button class="btn g" id="fb" data-e2e="follow-button">Abonné(e)</button>' : '<button class="btn" id="fb" data-e2e="follow-button">Suivre</button>'} <button class="btn g">Message</button></div>
+      <div style="display:flex;gap:30px;align-items:center"><div style="width:110px;height:110px;border-radius:55px;background:#ccc"></div><div><h2 style="margin:0">${h}</h2><div style="margin:8px 0">${already ? '<button class="btn g" id="fb" data-e2e="follow-button">Suivis ✓</button>' : '<button class="btn" id="fb" data-e2e="follow-button">Suivre</button>'} <button class="btn g" id="msg">Message</button></div>
       <div>1 Suivis · 114.4K Followers · 2388 J'aime</div></div></div>
-      <div style="margin-top:30px"><b>Vidéos</b> · <b>A aimé</b></div></div>${ttCookie()}
-      <script>const loggedIn=${S.ttLoggedIn};document.getElementById('fb').onclick=function(){const b=this;if(b.textContent!=='Suivre')return;if(!loggedIn){document.body.insertAdjacentHTML('beforeend',${JSON.stringify(ttLoginModal)});fetch('/tt/login-seen');return;}
-        fetch('/tt/follow?h=${h}').then(()=>setTimeout(()=>{b.textContent='Abonné(e)';b.className='btn g';},250));};
+      <div id="car" style="margin-top:14px;min-height:${already ? 0 : 0}px">${already ? carousel() : ''}</div>
+      <div style="margin-top:30px"><b>Vidéos</b> · <b>A aimé</b></div><div style="display:flex;gap:8px;margin-top:10px"><a class="vt" style="display:block;width:120px;height:160px;background:#ddd" onclick="fetch('/tt/wander?w=video')">clip 1</a><a class="vt" style="display:block;width:120px;height:160px;background:#ddd" onclick="fetch('/tt/wander?w=video')">clip 2</a></div></div>${ttCookie()}
+      <script>const loggedIn=${S.ttLoggedIn};document.getElementById('msg').onclick=()=>fetch('/tt/wander?w=message');
+        const car=${JSON.stringify(carousel())};const wire=()=>document.querySelectorAll('.sgb').forEach(x=>x.onclick=()=>fetch('/tt/suggest-suivre'));wire();
+        document.getElementById('fb').onclick=function(){const b=this;if(b.textContent!=='Suivre')return;if(!loggedIn){document.body.insertAdjacentHTML('beforeend',${JSON.stringify(ttLoginModal)});fetch('/tt/login-seen');return;}
+        fetch('/tt/follow?h=${h}').then(()=>setTimeout(()=>{b.textContent='Suivis ✓';b.className='btn g';document.getElementById('car').innerHTML=car;wire();},250));};
       document.getElementById('sg').onclick=()=>fetch('/tt/suggest-suivre');const lg=document.getElementById('lg');if(lg)lg.onclick=()=>fetch('/tt/login-seen');</script></body></html>`);
   });
 

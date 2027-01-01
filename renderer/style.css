@@ -226,8 +226,6 @@ input.nvurl[type=text]:focus { text-overflow: clip; }
 .sb > img#pvImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #05060A; }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--tx3); text-align: center; gap: 10px; padding: 16px; }
 .empty img { width: 84px; height: 84px; border-radius: 22px; }
-.con { display: flex; flex-direction: column; flex: none; height: clamp(74px, 14%, 124px); --pv: 7px; } .con h3 { margin-bottom: 5px; }
-.con pre { flex: 1; }
 
 /* ---------- plusieurs navigateurs (1 à 4) : barre des navigateurs + vue « Tous » ---------- */
 #instBar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; }
@@ -303,7 +301,7 @@ input.nvurl[type=text]:focus { text-overflow: clip; }
   #vBot { grid-template-columns: 1fr; grid-template-rows: none; align-items: start; }
   #vBot .col-l { overflow: visible; padding-right: 0; }
   #vBot .col-l, #vBot .col-r { display: contents; }                 /* une seule colonne : la scène juste sous la séquence */
-  .pPrep { order: 1; } #cfBanner { order: 2; } .pSeq { order: 3; } .stage { order: 4; flex: none; height: 360px; } .pRack { order: 5; } .con { order: 6; height: 150px; }
+  .pPrep { order: 1; } #cfBanner { order: 2; } .pSeq { order: 3; } .stage { order: 4; flex: none; height: 360px; } .pRack { order: 5; }
   .lcds { order: 5; flex-basis: 100%; } .tools { margin-left: auto; }
 }
 @media (max-width: 720px) {
@@ -320,7 +318,7 @@ input.nvurl[type=text]:focus { text-overflow: clip; }
 /* ---------- scène agrandie : elle prend toute la place (la barre du haut reste visible) ---------- */
 #app.maxed #nav, #app.maxed #gamer { display: none; }
 #app.maxed #vBot { grid-template-columns: 1fr; grid-template-rows: 1fr; align-items: stretch; }
-#app.maxed #vBot .col-l, #app.maxed #vBot .con { display: none; }
+#app.maxed #vBot .col-l { display: none; }
 #app.maxed #vBot .col-r { display: flex; height: 100%; }
 #app.maxed .stage { flex: 1; min-height: 0; order: 0; }
 #app.maxed #bMaxT::after { content: ' (Échap)'; opacity: .6; }

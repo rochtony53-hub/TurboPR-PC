@@ -1,8 +1,13 @@
-# TurboPR PC (version Windows) — 0.6.1
+# TurboPR PC (version Windows) — 0.6.2
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.6.2 — nouveautés** :
+> - **TikTok › Suivre corrigé** : le robot ne clique plus que le bouton **Suivre / Suivis de l'en-tête du profil** (repéré sur la ligne du bouton « Message », sinon `data-e2e`, sinon le plus haut de la page). Il ne touche plus aux **comptes suggérés** (le carrousel qui apparaît sous l'en-tête après un abonnement), ni à « Message », ni aux vidéos. Dès que le bouton affiche « Suivis ✓ » (ou « Abonné(e) », « Amis »…), retour **immédiat** à PR.SOCIAL pour « Vérifier ».
+> - **Console supprimée de la page Robot** : le journal n'est plus que dans la page **Journal**.
+> - **4 flux indépendants** (comme le menu HUD de l'APK) : Réglages › *Flux* — **Instagram › Suivre**, **Instagram › J'aime**, **TikTok › Suivre**, **TikTok › J'aime**, chacun avec sa case (et son canal dans le rack de la page Robot). Décocher « TikTok › Suivre » n'arrête plus « Instagram › Suivre ». Les anciens réglages (réseau + type) sont convertis automatiquement.
+>
 > **0.6.1 — nouveautés** :
 > - **2 à 4 navigateurs ensemble** : les boutons **Panneaux / Agrandir / Plein écran** deviennent 3 **petits boutons verticaux** (icônes seules, info-bulle au survol) sur le bord droit de la scène ; la barre du dessus disparaît et les navigateurs gagnent toute la hauteur. En-têtes et pieds de case un peu moins hauts.
 > - **Connexion Google** : Google **refuse** volontairement la connexion dans un navigateur intégré / automatisé (« Impossible de vous connecter — ce navigateur ou cette application ne sont peut-être pas sécurisés ») ; le logiciel ne falsifie **pas** l'identité du navigateur pour contourner ce blocage. Quand cette page s'ouvre, le **Journal** explique quoi faire : se connecter à PR.SOCIAL par **e-mail + mot de passe** (« Mot de passe oublié » permet d'en créer un pour un compte créé avec Google) ou choisir **Chrome / Edge / Brave (réel)** dans Réglages › Navigateur (vrai navigateur, accepté par Google).

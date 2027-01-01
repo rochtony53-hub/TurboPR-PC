@@ -123,7 +123,7 @@ let INDEX = '';
   ck('réglages par défaut : écart 3–6, pause 40 / 60–120, limite 0', (await get('sMinGap')) === '3' && (await get('sMaxGap')) === '6' && (await get('sPauseEvery')) === '40' && (await get('sPauseMin')) === '60' && (await get('sPauseMax')) === '120' && (await get('sMaxDay')) === '0');
   ck('vitesse par défaut : Éclair ×3 (niveau 6)', (await txt('#kName')) === 'Éclair ×3' && (await page.getAttribute('#kSpeed', 'aria-valuenow')) === '6', await txt('#kName'));
   ck('6 niveaux de vitesse proposés', (await page.$$('#lvls button')).length === 6, String((await page.$$('#lvls button')).length));
-  ck('TikTok coché par défaut (réglage + canal)', (await page.isChecked('#sNetTt')) && (await page.isChecked('#rkTt')));
+  ck('les 4 flux cochés par défaut (réglages + canaux du rack)', (await Promise.all(['sIgFollow', 'sIgLike', 'sTtFollow', 'sTtLike', 'rkIgFollow', 'rkIgLike', 'rkTtFollow', 'rkTtLike'].map(i => page.isChecked('#' + i)))).every(Boolean));
   ck('économiseur de données coché par défaut', await page.isChecked('#sSaver'));
   await page.click('label.sw:has(#sSaver)'); await page.waitForTimeout(200); ck('économiseur de données décoché → réglage enregistré', !(await page.isChecked('#sSaver')) && /dataSaver[^a-z]{1,4}false/.test(await page.evaluate(() => JSON.stringify(Object.keys(localStorage).map(k => localStorage.getItem(k))))));
   await page.click('label.sw:has(#sSaver)');
@@ -141,11 +141,13 @@ let INDEX = '';
   await page.$eval('#kSpeed', e => e.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }))); ck('bouton rotatif : molette → Normal', (await txt('#kName')) === 'Normal');
   await page.click('#lvls button:nth-child(3)');
   await setv('sMinGap', 1); await setv('sMaxGap', 2); await setv('sPauseEvery', 0);
-  await toggle('sKindLike'); ck('J’aime décoché : le canal du rack suit', !(await page.isChecked('#rkLike')));
-  await toggle('sKindLike'); ck('J’aime recoché : le canal suit', await page.isChecked('#rkLike'));
+  await toggle('sIgLike'); ck('Instagram › J’aime décoché : le canal du rack suit, TikTok › J’aime reste coché (flux indépendants)', !(await page.isChecked('#rkIgLike')) && await page.isChecked('#rkTtLike') && await page.isChecked('#rkIgFollow') && await page.isChecked('#rkTtFollow'));
+  await toggle('sIgLike'); ck('Instagram › J’aime recoché : le canal suit', await page.isChecked('#rkIgLike'));
+  await toggle('sTtFollow'); ck('TikTok › Suivre décoché seul (TikTok › J’aime et Instagram › Suivre restent cochés)', !(await page.isChecked('#rkTtFollow')) && await page.isChecked('#rkTtLike') && await page.isChecked('#rkIgFollow'));
+  await toggle('sTtFollow');
   ck('X / Facebook : désactivés (non gérés sur PC)', await page.$$eval('.rack .ch.off input, .sw.dis input', l => l.length >= 3 && l.every(i => i.disabled)));
-  await page.click('label.sw:has(#sNetTt)'); await page.waitForTimeout(150);           // ce test pilote le faux Instagram seulement : TikTok coupé (il est testé dans run.js)
-  ck('TikTok décoché → réglage enregistré', !(await page.isChecked('#sNetTt')) && !(await page.isChecked('#rkTt')));
+  await page.click('label.sw:has(#sTtFollow)'); await page.click('label.sw:has(#sTtLike)'); await page.waitForTimeout(150);           // ce test pilote le faux Instagram seulement : TikTok coupé (il est testé dans run.js)
+  ck('TikTok décoché (Suivre + J’aime) → réglages enregistrés', !(await page.isChecked('#sTtFollow')) && !(await page.isChecked('#sTtLike')) && !(await page.isChecked('#rkTtFollow')) && !(await page.isChecked('#rkTtLike')));
   await page.click('#sSkin button[data-skin=gamer]'); ck('apparence Gamer appliquée', (await page.getAttribute('html', 'data-skin')) === 'gamer' && await vis('#gamer'));
   await shot('03-reglages-gamer');
   await page.click('#bSkin'); ck('bouton « Mode pro » : retour à Pro', (await page.getAttribute('html', 'data-skin')) === 'pro' && !(await vis('#gamer')));
@@ -231,15 +233,15 @@ let INDEX = '';
   await page.keyboard.press('Escape'); await page.waitForTimeout(300);
   ck('retour normal : la vue native reprend la taille d’avant', lastL()[0].width < 1000 && lastL()[1] === true, JSON.stringify(lastL()));
   // ---- la vue native ne déborde JAMAIS : toujours dans la fenêtre, jamais sur la console (journal), même fenêtre réduite ou zone défilée
-  const geoOf = () => page.evaluate(() => { const c = document.getElementById('conBox').getBoundingClientRect(), sb = document.getElementById('stageBody').getBoundingClientRect(); return { con: { l: c.left, t: c.top, r: c.right, b: c.bottom }, sb: { l: sb.left, t: sb.top, r: sb.right, b: sb.bottom }, iw: window.innerWidth, ih: window.innerHeight }; });
+  const geoOf = () => page.evaluate(() => { const c = document.querySelector('.stage').getBoundingClientRect(), sb = document.getElementById('stageBody').getBoundingClientRect(); return { con: { l: 1e9, t: 1e9, r: 1e9, b: 1e9 }, stg: { t: c.top, b: c.bottom }, sb: { l: sb.left, t: sb.top, r: sb.right, b: sb.bottom }, iw: window.innerWidth, ih: window.innerHeight }; });
   const okLay = (L, g) => { if (!L) return false; if (L[1] === false) return true; const r = L[0]; const inside = r.x >= 0 && r.y >= 0 && r.x + r.width <= g.iw + 1 && r.y + r.height <= g.ih + 1; const ix = Math.min(r.x + r.width, g.con.r) - Math.max(r.x, g.con.l), iy = Math.min(r.y + r.height, g.con.b) - Math.max(r.y, g.con.t); return inside && !(ix > 2 && iy > 2); };
   for (const [w, h] of [[1320, 860], [1100, 620], [1000, 520], [800, 480], [700, 800], [640, 560], [420, 820]]) {
     await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(350);
     const g = await geoOf();
-    ck('fenêtre ' + w + '×' + h + ' : la vue native reste dans la fenêtre et ne recouvre pas la console / le journal', okLay(lastL(), g), JSON.stringify([lastL(), g]));
+    ck('fenêtre ' + w + '×' + h + ' : la vue native reste dans la fenêtre et reste dans la fenêtre (plus de console sous la scène)', okLay(lastL(), g), JSON.stringify([lastL(), g]));
     await page.evaluate(() => { const v = document.getElementById('vBot'); v.scrollTop = v.scrollHeight; }); await page.waitForTimeout(350);
     const g2b = await geoOf();
-    ck('… zone défilée tout en bas : la console est entièrement visible, la vue native la respecte', g2b.con.b <= g2b.ih + 1 && g2b.con.b - g2b.con.t > 20 && okLay(lastL(), g2b), JSON.stringify([lastL(), g2b]));
+    ck('… zone défilée tout en bas : la scène est entièrement visible, la vue native reste dans la fenêtre', g2b.stg.b <= g2b.ih + 1 && g2b.stg.b - g2b.stg.t > 20 && okLay(lastL(), g2b), JSON.stringify([lastL(), g2b]));
     await page.evaluate(() => { const v = document.getElementById('vBot'); v.scrollTop = 0; }); await page.waitForTimeout(250);
   }
   await page.setViewportSize({ width: 1320, height: 860 }); await page.waitForTimeout(300);
@@ -302,7 +304,8 @@ let INDEX = '';
   ck('2 abonnements Instagram faits sur le faux site, 2 vérifications, aucune annulation', m.S.igFollowed.size + m.S.igLiked.size === 2 && m.count('verify') === 2 && m.count('cancel') === 0, m.S.igFollowed.size + '/' + m.S.igLiked.size);
   ck('boutons : Démarrer actif, Pause / Arrêter inactifs à la fin', !(await page.$eval('#bStart', e => e.disabled)) && (await page.$eval('#bPause', e => e.disabled)) && (await page.$eval('#bStop', e => e.disabled)));
   ck('notification de fin envoyée', calls.notify.length === 1 && /Objectif/.test(calls.notify[0][1]), JSON.stringify(calls.notify));
-  ck('console : lignes du journal affichées', /Démarrage|Commencer|Lien/.test(await txt('#conBox')) && (await txt('#logBox')).split('\n').length >= 8);
+  ck('plus de console sur la page Robot (le journal est seulement dans la page « Journal »)', (await page.$('#conBox')) === null && (await page.$('.con')) === null && (await page.$('#bLogMore')) === null);
+  ck('journal : lignes affichées dans la page Journal', /Démarrage|Commencer|Lien/.test(await txt('#logBox')) && (await txt('#logBox')).split('\n').length >= 8);
   ck('aucune action interdite sur le faux site', m.count('BROKEN-LINK-CLICKED') === 0 && m.count('HEADER-SUIVRE-CLICKED') === 0 && m.count('SUGGESTION-SUIVRE-CLICKED') === 0 && m.count('VERIFY-WITHOUT-ACTION') === 0);
   await shot('06-apres-passage');
   // statistiques du jour

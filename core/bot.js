@@ -363,6 +363,12 @@
   };
 
   // ------------------------------------------------------------ PR.SOCIAL
+  /** Ce reseau + ce type de tâche (1 = abonnement, 2 = J'aime) sont-ils coches ? 4 flux independants (igFollow, igLike, ttFollow, ttLike) ; sans eux : follow / like (anciennes options). */
+  P.kindOn = function (net, kind) {
+    var v = this.o[(net === 'tiktok' ? 'tt' : 'ig') + (kind === 1 ? 'Follow' : 'Like')];
+    if (v === undefined) v = kind === 1 ? this.o.follow : this.o.like;
+    return !!v;
+  };
   P.judge = function (p) {
     var o = this.o;
     if (!p) return 'fenêtre illisible';
@@ -370,8 +376,8 @@
     if (p.conflict) return 'type ambigu';
     if (!this.netOn(p.net)) return (p.net === 'tiktok' && this.o.netTt ? 'TikTok non connecté (mis de côté)' : 'réseau non géré (' + (p.net || '?') + ')');
     if (p.kind === 3) return 'commentaire (non géré)';
-    if (p.kind === 1 && !o.follow) return 'abonnement désactivé';
-    if (p.kind === 2 && !o.like) return "J'aime désactivé";
+    if (p.kind === 1 && !this.kindOn(p.net, 1)) return (p.net === 'tiktok' ? 'abonnement TikTok' : 'abonnement Instagram') + ' désactivé';
+    if (p.kind === 2 && !this.kindOn(p.net, 2)) return (p.net === 'tiktok' ? "J'aime TikTok" : "J'aime Instagram") + ' désactivé';
     if (p.kind !== 1 && p.kind !== 2) return 'type inconnu';
     if (p.needsProof) return 'capture d’écran demandée (non géré)';
     return '';
@@ -380,7 +386,7 @@
     if (!this.netOn(r.net) || this.skip.has(r.key) || r.places === 0) return false;
     if (this.isDone(r.key, this.now())) return false;                                     // tâche deja faite : jamais refaite
     if (this.hold[r.kind] && this.hold[r.kind] > this.now()) return false;                 // type refuse 3 fois (« en cours de vérification ») : de cote quelques minutes
-    return (r.kind === 1 && this.o.follow) || (r.kind === 2 && this.o.like);
+    return (r.kind === 1 || r.kind === 2) && this.kindOn(r.net, r.kind);
   };
   P.newTask = function (p) {
     return { kind: p.kind, net: p.net, handle: p.handle, key: p.key, startedAt: this.now(), started: false, igDone: false, abort: '', cancelling: false,
@@ -936,31 +942,39 @@
     }
     return ig.kind === 2 ? this.ttLike(s, items, on, ig, now, age) : this.ttFollow(s, items, on, ig, now, age);
   };
-  /** Bouton « Suivre » du PROFIL (ou de la video) : jamais « Suivis » (onglet du menu), jamais un compte suggere de la colonne de gauche. */
-  P.ttFollow = async function (s, items, on, ig, now, age) {
-    var done = on.filter(function (i) { return i.clk && R.isTtFollowed(i.n) && i.x > 200; })[0];
-    var f = null;
-    items.forEach(function (x) {
-      if (!x.clk || !(x.on || x.clk) || x.dis) return;
-      if (!(R.isTtFollow(x.n) || (x.e === 'follow-button' && R.isTtFollow(x.n)))) return;
-      if (x.x < 200) return;                                           // colonne de gauche (menu / comptes suggeres) : jamais
-      if (!f || x.y < f.y) f = x;
-    });
-    if (done && !f) { this.setStatus(ig.clicked ? 'Abonnement TikTok effectué, retour à ' + this.site() + '…' : 'Déjà suivi sur TikTok, retour à ' + this.site() + '…'); return this.finishIg(true); }
-    if (f && !ig.clicked) {
-      if (age < this.settle(1500) || !stable(ig, f)) { this.setStatus('TikTok : j’attends que le profil arrête de bouger…'); return 250; }
-      var res = await this.press('tt', f, s, 'TikTok : « ' + f.t + ' »' + (ig.handle ? ' @' + ig.handle : ''));
-      if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus('TikTok : Suivre' + (ig.handle ? ' @' + ig.handle : '')); }
-      return 800;
+  /** LE bouton Suivre / Suivis de l'EN-TÊTE du profil (ou de la vidéo) — et aucun autre : ni les comptes suggérés (carrousel qui apparaît sous l'en-tête
+   *  après un abonnement), ni le menu de gauche, ni « Message ». Repères, dans l'ordre : 1) la ligne du bouton « Message » (le bouton est juste à sa gauche) ;
+   *  2) data-e2e « follow-button » le plus haut ; 3) le plus haut de la colonne principale (l'en-tête est toujours au-dessus des suggestions). */
+  P.ttMainFollow = function (items) {
+    var c = items.filter(function (x) { return x.clk && !x.dis && x.x >= 200 && (R.isTtFollow(x.n) || R.isTtFollowed(x.n)); });
+    if (!c.length) return null;
+    var top = function (a, b) { return a.y - b.y; };
+    var msg = items.filter(function (x) { return x.clk && x.x >= 200 && R.isTtMessageBtn(x.n); }).sort(top)[0];
+    if (msg) {
+      var near = c.filter(function (x) { return Math.abs(x.y - msg.y) < 28 && x.x < msg.x; }).sort(function (a, b) { return b.x - a.x; })[0];
+      if (near) return near;
     }
-    if (f && ig.clicked) {
-      if (now - ig.clickAt < 6000) { this.setStatus('TikTok : j’attends que le suivi s’affiche…'); return 400; }
+    var e2e = c.filter(function (x) { return x.e === 'follow-button'; }).sort(top)[0];
+    return e2e || c.sort(top)[0];
+  };
+  P.ttFollow = async function (s, items, on, ig, now, age) {
+    var m = this.ttMainFollow(items);
+    // déjà suivi (ou abonnement qui vient de s'afficher) : retour IMMÉDIAT à PR.SOCIAL, sans rien toucher d'autre sur la page
+    if (m && R.isTtFollowed(m.n)) { this.setStatus(ig.clicked ? 'Abonnement TikTok effectué, retour à ' + this.site() + '…' : 'Déjà suivi sur TikTok, retour à ' + this.site() + '…'); return this.finishIg(true); }
+    if (m && !ig.clicked) {
+      if (age < this.settle(1500) || !stable(ig, m)) { this.setStatus('TikTok : j’attends que le profil arrête de bouger…'); return 250; }
+      var res = await this.press('tt', m, s, 'TikTok : « ' + m.t + ' »' + (ig.handle ? ' @' + ig.handle : ''));
+      if (res === 'clicked') { ig.clicked = true; ig.clickAt = now; this.setStatus('TikTok : Suivre' + (ig.handle ? ' @' + ig.handle : '')); }
+      return 500;
+    }
+    if (ig.clicked) {
+      if (now - ig.clickAt < 6000) { this.setStatus('TikTok : j’attends que le suivi s’affiche…'); return 300; }
       ig.retries++;
-      if (ig.retries < 2) { ig.clicked = false; ig.lastPos = null; this.log('TikTok : Suivre sans effet après 6 s : nouvel appui'); return 700; }
+      if (ig.retries < 2) { ig.clicked = false; ig.lastPos = null; this.log('TikTok : Suivre sans effet après 6 s : nouvel appui'); return 500; }
       return this.finishIg(false, 'Suivre TikTok sans effet après 2 essais');
     }
     this.setStatus('TikTok : je cherche le bouton Suivre…');
-    return 800;
+    return 600;
   };
   /** Coeur de la VIDEO (colonne d'actions : J'aime / Commentaires / Enregistrer / Partager) : jamais le coeur d'un commentaire. */
   P.ttHeart = function (items) {
