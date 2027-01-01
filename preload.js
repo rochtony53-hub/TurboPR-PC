@@ -56,6 +56,12 @@ contextBridge.exposeInMainWorld('prbot', {
     telegram: () => call('contact:telegram'),
     copyDevice: () => call('contact:copyDevice')
   },
+  update: {
+    state: () => call('update:state'),
+    check: () => call('update:check'),
+    install: () => call('update:install'),
+    onState: cb => on('update:state', cb)
+  },
   app: {
     info: () => call('app:info'),
     notify: (title, body) => call('app:notify', title, body),

@@ -274,6 +274,8 @@ fs.writeFileSync(wrapper, '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in --
   const dc = await api().contact.copyDevice(); ck('copier le code appareil', dc === 'TB-' + V.codes.dev1 && clip === dc);
   await api().writeClipboard('abc'); ck('presse-papiers écrire / lire', (await api().readClipboard()) === 'abc');
   const ai = await api().app.info(); ck('app:info', ai.version === '0.4.0' && ai.userData === USER);
+  const us = await api().update.state(); ck('update:state (canal + pont)', us.phase === 'idle' && us.product === 'turbopr-pc' && us.current === '0.4.0', JSON.stringify(us));
+  const ui2 = await api().update.install(); ck('update:install sans mise a jour : rien ne se passe', ui2.phase === 'idle');
   await api().app.notify('TurboPR PC', 'fini'); ck('notification affichée', notes.length === 1 && notes[0].title === 'TurboPR PC' && notes[0].body === 'fini');
   ck('aucune URL ouverte hors WhatsApp / Telegram', opened.every(u => /^https:\/\/(wa\.me\/261322064574\?text=|t\.me\/afreebotelegram$)/.test(u)), opened.join(' | '));
 

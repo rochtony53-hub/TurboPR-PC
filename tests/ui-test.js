@@ -60,6 +60,9 @@ let INDEX = '';
     'chrome.io.setCapture': async (id, on) => { mg(id).setCapture(!!on); return true; }, 'chrome.io.tabUrl': async (id, tab) => mg(id).tabUrl(tab), 'chrome.io.readClipboard': async () => calls.clip,
     'license.info': async () => lm.info(), 'license.activate': async t => lm.activate(t), 'license.sync': async () => lm.info(),
     'contact.whatsapp': async () => { calls.wa++; return {}; }, 'contact.telegram': async () => { calls.tg++; return { copied: true }; }, 'contact.copyDevice': async () => { calls.copyDev++; return lm.deviceCode(); },
+    'update.state': async () => ({ phase: 'idle', current: '0.5.3', version: '', notes: '', percent: 0, error: '', detail: '', portable: false, product: 'turbopr-pc' }),
+    'update.check': async () => { calls.updCheck = (calls.updCheck || 0) + 1; return { phase: 'available', current: '0.5.3', version: '0.6.0', notes: 'Nouveautés test', percent: 0, error: '', detail: '', portable: false, product: 'turbopr-pc' }; },
+    'update.install': async () => { calls.updInstall = (calls.updInstall || 0) + 1; return { phase: 'downloading', current: '0.5.3', version: '0.6.0', notes: '', percent: 10, error: '', detail: '', portable: false, product: 'turbopr-pc' }; },
     'app.info': async () => ({ version: '0.3.0' }), 'app.notify': async (t, b) => { calls.notify.push([t, b]); return true; }, 'app.fullscreen': async on => { calls.fullscreen.push(!!on); return !!on; }
   };
 
@@ -71,10 +74,10 @@ let INDEX = '';
   page.on('console', c => { if (c.type() === 'error' && !/favicon|ERR_FILE_NOT_FOUND/.test(c.text())) errors.push('CONSOLE ' + c.text()); });
   await page.exposeFunction('__api', async (p, args) => { try { return { v: await impl[p](...args) }; } catch (e) { return { err: String(e && e.message || e) }; } });
   await page.addInitScript(({ paths, opts }) => {
-    const root = { chrome: { io: {} }, embed: {}, license: {}, contact: {}, app: {} };
+    const root = { chrome: { io: {} }, embed: {}, license: {}, contact: {}, app: {}, update: {} };
     try { if (localStorage.getItem('prbot-prefs-v2') === null) localStorage.setItem('prbot-prefs-v2', JSON.stringify({ mode: 'chrome', rev: 3 })); } catch (e) { /* ignore */ }
     paths.forEach(p => { const parts = p.split('.'); let o = root; parts.slice(0, -1).forEach(k => { o = o[k]; }); o[parts[parts.length - 1]] = async (...a) => { const r = await window.__api(p, a); if (r.err) throw new Error(r.err); return r.v; }; });
-    root.embed.onState = cb => { window.__embCb = cb; return () => {}; }; root.chrome.onLog = () => () => {}; root.chrome.onDisconnected = () => () => {};
+    root.update.onState = cb => { window.__updCb = cb; return () => {}; }; root.embed.onState = cb => { window.__embCb = cb; return () => {}; }; root.chrome.onLog = () => () => {}; root.chrome.onDisconnected = () => () => {};
     window.prbot = root; window.__prbotTestOpts = opts;
   }, { paths: Object.keys(impl), opts: { prUrl: m.prUrl, prHost: m.prHost, igHost: m.igHost, maxTasks: 2, byId: { '2': { prUrl: m2.prUrl, prHost: m2.prHost, igHost: m2.igHost } } } });
   const shot = async n => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, n + '.png') }); };
@@ -429,6 +432,26 @@ let INDEX = '';
     }
   }
   await page.setViewportSize({ width: 1320, height: 860 });
+
+
+  // =============== mise a jour en ligne : panneau des Reglages
+  await page.click('#nav button[data-view=settings]'); await page.waitForTimeout(200);
+  ck('mise à jour : panneau visible, version installée affichée', (await vis('#pUpdate')) && /0\.5\.3/.test(await txt('#updVer')) && /Version installée/.test(await txt('#updText')), await txt('#updText'));
+  ck('mise à jour : bouton « installer » caché tant que rien n’est disponible', !(await vis('#bUpdInstall')));
+  await page.click('#bUpdCheck'); await page.waitForTimeout(300);
+  ck('mise à jour : nouvelle version annoncée avec ses notes, bouton « installer » visible', /0\.6\.0/.test(await txt('#updText')) && /Nouveautés test/.test(await txt('#updText')) && (await vis('#bUpdInstall')) && calls.updCheck === 1, await txt('#updText'));
+  ck('mise à jour : point ● sur « Réglages » et notification envoyée une seule fois', /●/.test(await txt('#nav button[data-view=settings] span')) && calls.notify.filter(n => /mise à jour/i.test(n[0])).length === 1);
+  page.once('dialog', d => d.dismiss());
+  await page.click('#bUpdInstall'); await page.waitForTimeout(200);
+  ck('mise à jour : refus dans la boîte de confirmation = rien n’est lancé', !calls.updInstall);
+  page.once('dialog', d => d.accept());
+  await page.click('#bUpdInstall'); await page.waitForTimeout(300);
+  ck('mise à jour : confirmation = installation demandée, progression affichée', calls.updInstall === 1 && /Téléchargement… 10 %/.test(await txt('#updText')), await txt('#updText'));
+  await page.evaluate(() => window.__updCb({ phase: 'error', error: 'hash', current: '0.5.3', version: '0.6.0', notes: '', percent: 0, detail: '', portable: false }));
+  ck('mise à jour : fichier incorrect = message clair + on peut réessayer', /incorrect/.test(await txt('#updText')) && (await vis('#bUpdInstall')));
+  await page.evaluate(() => window.__updCb({ phase: 'uptodate', current: '0.6.0', version: '', notes: '', percent: 0, error: '', detail: '', portable: false }));
+  ck('mise à jour : à jour = point ● retiré', !/●/.test(await txt('#nav button[data-view=settings] span')));
+  await page.click('#nav button[data-view=bot]');
 
   ck('aucune erreur JavaScript dans la fenêtre', errors.length === 0, errors.slice(0, 3).join(' | '));
   try { for (const k of Object.keys(mgrs)) await mgrs[k].quitBrowser(); } catch (e) { /* ignore */ }

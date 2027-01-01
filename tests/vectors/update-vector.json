@@ -1,0 +1,4 @@
+{
+ "pub": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEe1uZIB3Mrq7HCv1InXbZpaCBqzB9edD/GpsQ+AIcv5Yt2fZWyZs7yKUw/4bVSJG7UfEwWFh8KYOvBJ99OPQIlA==",
+ "json": "{\n  \"v\": 1,\n  \"product\": \"turbopr-pc-win7\",\n  \"versionCode\": 6000,\n  \"versionName\": \"0.6.0\",\n  \"url\": \"https://github.com/rochtony53-hub/TurboPR-PC/releases/download/v0.6.0/TurboPR-PC-Win7-Setup-0.6.0.exe\",\n  \"sha256\": \"dd37c2d7274f7ea982cb83390c36918fee9ce8889073c44b68cdc00bdb8c3e04\",\n  \"size\": 70000000,\n  \"notes\": \"Nouveaut\\u00e9s PC\",\n  \"published\": \"2027-01-02\",\n  \"sig\": \"rGUHAgbFhKbc8e5QlqL0mK+/Zfp+MGp/8V41qSqQBOGW/HsAC+FMjshE/zMxO1JIT58WzQpLVjoAh3FS6D/Vrg==\"\n}\n"
+}

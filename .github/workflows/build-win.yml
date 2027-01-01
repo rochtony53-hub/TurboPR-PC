@@ -2,6 +2,9 @@ name: Build Windows (TurboPR PC)
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'update.json'
+      - 'update-win7.json'
   workflow_dispatch:
 jobs:
   # Windows 10 / 11 (64 bits) : Electron 33
@@ -59,3 +62,41 @@ jobs:
         with:
           name: prbot-pc-win7
           path: dist-win7/*.exe
+
+  # Release GitHub : source de la mise a jour en ligne (l'Admin publie ensuite update.json / update-win7.json)
+  release:
+    needs: [build, build-win7]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: prbot-pc-win
+          path: art10
+      - uses: actions/download-artifact@v4
+        with:
+          name: prbot-pc-win7
+          path: art7
+      - name: Creer la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          VN=$(node -p "require('./package.json').version")
+          VC=$(node -p "(([a,b,c])=>a*1000000+b*1000+c)('$VN'.split('.').map(Number))")
+          TAG="v$VN"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG deja publiee : conservee telle quelle (changez la version dans package.json pour une nouvelle version)."
+            exit 0
+          fi
+          ls -l art10 art7
+          F10="TurboPR-PC-Setup-$VN.exe"
+          F7="TurboPR-PC-Win7-Setup-$VN.exe"
+          test -s "art10/$F10" && test -s "art7/$F7"
+          mk() { printf '{"product":"%s","repo":"TurboPR-PC","versionCode":%s,"versionName":"%s","file":"%s","sha256":"%s","size":%s}\n' "$1" "$VC" "$VN" "$2" "$(sha256sum "$3" | cut -d' ' -f1)" "$(stat -c%s "$3")" > "$4"; }
+          mk turbopr-pc "$F10" "art10/$F10" release.json
+          mk turbopr-pc-win7 "$F7" "art7/$F7" release-win7.json
+          cat release.json release-win7.json
+          gh release create "$TAG" art10/*.exe art7/*.exe release.json release-win7.json --prerelease --title "TurboPR PC $VN" --notes "Build automatique $VN"

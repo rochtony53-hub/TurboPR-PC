@@ -1,8 +1,15 @@
-# TurboPR PC (version Windows) — 0.5.3
+# TurboPR PC (version Windows) — 0.6.0
 
 Robot de bureau pour **PR.SOCIAL** et **TurboAbonnés** : **abonnements et J'aime Instagram**. C'est la version PC du robot TurboPR / TurboBot Android :
 mêmes réglages, mêmes étapes (TÂCHE · COMMENCÉ · LIEN · VÉRIFICATION · SUIVANTE), même **jeton** (créé dans l'application Admin de l'APK).
 
+> **0.6.0 — mise à jour en ligne** :
+> - Nouveau panneau **Réglages › Mise à jour** + notification et point ● sur « Réglages » quand une version est publiée (vérification au démarrage puis au plus toutes les 6 h).
+> - L'administrateur publie depuis l'application Admin (bouton « Publier ») un fichier **signé** : `update.json` (Windows 10/11) ou `update-win7.json` (Windows 7/8). Le logiciel n'accepte que : signature valide (même clé que les jetons, `assets/license_pubkey.txt`), bon produit, version plus récente, adresse `https://github.com/rochtony53-hub/TurboPR-PC/releases/download/…`. Taille et SHA-256 de l'installateur sont revérifiés avant de le lancer.
+> - Version **installée** (Setup) : installation silencieuse puis relance automatique. Version **Portable** : un .exe ne peut pas se remplacer lui-même, l'installateur s'ouvre normalement (les réglages et le jeton sont conservés : même dossier de données).
+> - Le workflow crée la release GitHub `v<version>` (les 4 .exe + `release.json` / `release-win7.json`). Changer `version` dans `package.json` à chaque nouvelle version ; code de version = major×1 000 000 + minor×1 000 + patch (0.6.0 → 6000).
+> - Vérifié ici seulement avec de faux réseaux / installateurs (`tests/updater-test.js`, 72 contrôles, dont une signature produite par le vrai code Java de l'Admin) ; **jamais essayé sur un vrai Windows**.
+>
 > **0.5.3 — nouveautés** :
 > - **Espace TikTok à part** (3e onglet « TikTok », comme l'onglet Instagram) : session propre (`persist:tiktok`), identité de navigateur « propre » (sans « Electron »). C'est **là** qu'on se connecte à TikTok ; le robot y fait les tâches TikTok (Suivre / J'aime) pendant qu'Instagram reste dans son onglet. TikTok n'est chargé qu'à la première utilisation. Si TikTok n'est pas connecté, le robot met TikTok de côté 5 min et continue avec Instagram.
 > - **Après « Commencer » : lien tout de suite.** Le robot n'attend plus le compte à rebours du bouton « Vérifier » : il ouvre le lien Instagram/TikTok immédiatement et n'attend les secondes restantes qu'**au retour** sur PR.SOCIAL. Le bouton « Vérifier dans N s » (grisé) est maintenant reconnu (avant, le robot pouvait tourner en rond sur « Continuer »). « Commencer » n'est plus appuyé deux fois de suite.

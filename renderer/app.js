@@ -776,6 +776,53 @@
     Promise.resolve(w).then(function () { $('bCopy').textContent = 'Copié ✔'; setTimeout(function () { $('bCopy').textContent = 'Copier'; }, 1200); }).catch(noop);
   };
 
+  // ================================================================ mise à jour en ligne (v0.6.0)
+  var updNotified = '';
+  function updMsg(s) {
+    if (!s) return '';
+    var cur = 'Version installée : ' + (s.current || '?');
+    switch (s.phase) {
+      case 'checking': return 'Vérification en cours…';
+      case 'uptodate': return 'Vous avez la dernière version (' + (s.current || '?') + ').';
+      case 'available': return 'Nouvelle version disponible : ' + s.version + (s.notes ? '\n' + s.notes : '');
+      case 'downloading': return 'Téléchargement… ' + (s.percent | 0) + ' %';
+      case 'installing': return s.portable ? 'L\'installateur s\'ouvre : suivez-le, TurboPR PC se ferme.' : 'Installation en cours : TurboPR PC va se fermer puis se relancer tout seul.';
+      case 'error':
+        if (s.error === 'net') return 'Pas de connexion ou serveur injoignable. Réessayez plus tard.';
+        if (s.error === 'bad') return 'Mise à jour refusée : fichier non signé ou invalide.';
+        if (s.error === 'nokey') return 'Clé de vérification absente dans ce logiciel (assets/license_pubkey.txt).';
+        if (s.error === 'hash') return 'Fichier téléchargé incorrect : installation annulée.';
+        if (s.error === 'install') return 'Lancement de l\'installateur impossible.';
+        return 'Téléchargement impossible. Réessayez.' + (s.detail ? ' (' + s.detail + ')' : '');
+      default: return cur;
+    }
+  }
+  function paintUpd(s) {
+    if (!s || !$('updText')) return;
+    $('updText').textContent = updMsg(s); $('updText').style.whiteSpace = 'pre-line';
+    $('updVer').textContent = s.current ? '· ' + s.current : '';
+    var can = s.phase === 'available' || (s.phase === 'error' && (s.error === 'dl' || s.error === 'hash' || s.error === 'install'));
+    $('bUpdInstall').hidden = !can;
+    $('bUpdInstall').disabled = s.phase === 'downloading' || s.phase === 'installing';
+    $('bUpdCheck').disabled = s.phase === 'checking' || s.phase === 'downloading' || s.phase === 'installing';
+    var nb = document.querySelector('#nav button[data-view="settings"] span');
+    if (nb) nb.textContent = (nb.textContent || '').replace(/ ●$/, '') + (s.phase === 'available' ? ' ●' : '');
+    if (s.phase === 'available' && updNotified !== s.version) {
+      updNotified = s.version;
+      if (api && api.app) api.app.notify('TurboPR PC : mise à jour', 'Version ' + s.version + ' disponible : Réglages › Mise à jour').catch(noop);
+    }
+  }
+  if (api && api.update) {
+    api.update.onState(paintUpd);
+    api.update.state().then(paintUpd).catch(noop);
+    $('bUpdCheck').onclick = function () { api.update.check().then(paintUpd).catch(function (e) { $('updText').textContent = e.message; }); };
+    $('bUpdInstall').onclick = function () {
+      var running = list().some(runningOf);
+      if (!window.confirm('Installer la mise à jour maintenant ?' + (running ? '\nLes robots en marche seront arrêtés.' : '') + '\nTurboPR PC va se fermer puis se relancer.')) return;
+      api.update.install().then(paintUpd).catch(function (e) { $('updText').textContent = e.message; });
+    };
+  }
+
   // ================================================================ démarrage de l'interface
   applySkin(); renderInst(); fillSettings(); paintDay(); paintDom(IDLE); showStageTabs(I());
   refreshLicense().then(function () { if (api && licInfo && !licInfo.active) showView('license'); });

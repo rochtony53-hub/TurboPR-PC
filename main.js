@@ -10,6 +10,7 @@ const fs = require('fs');
 const { ChromeManager } = require('./core/cdp.js');
 const { EmbeddedManager } = require('./core/embedded.js');
 const { LicenseManager } = require('./core/license.js');
+const { Updater } = require('./core/updater.js');
 
 // pages qui continuent de se dessiner et de tourner meme si la fenetre est recouverte (le robot travaille pendant que vous faites autre chose)
 try {
@@ -54,6 +55,13 @@ function createWindow() {
   win.on('closed', () => { for (const id of IDS) { const m = mgrs[id]; if (m && m.destroy) { try { m.destroy(); } catch (e) { /* ignore */ } } } win = null; });
 }
 const toRenderer = (ch, ...a) => { try { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); } catch (e) { /* fenetre fermee */ } };
+
+// ---- mise a jour en ligne (v0.6.0) : manifeste signe lu sur GitHub, installateur verifie (taille + SHA-256) puis lance
+const updater = new Updater({
+  pubkeyFile: path.join(__dirname, 'assets', 'license_pubkey.txt'), version: app.getVersion(), electronVersion: process.versions.electron,
+  tempDir: app.getPath('temp'), portable: !!process.env.PORTABLE_EXECUTABLE_FILE,
+  onState: s => toRenderer('update:state', s), onQuit: () => app.quit()
+});
 
 // ---- IPC : chaque reponse est { ok:true, v } ou { ok:false, e } (le message d'erreur arrive propre dans la fenetre)
 function h(channel, fn) {
@@ -178,6 +186,9 @@ h('contact:copyDevice', async () => { clipboard.writeText(lic.deviceCode()); ret
 h('clipboard:read', async () => clipboard.readText());
 h('clipboard:write', async t => { clipboard.writeText(String(t || '')); return true; });
 h('app:info', async () => ({ version: app.getVersion(), platform: process.platform, packaged: !!app.isPackaged, electron: process.versions.electron || '', chrome: process.versions.chrome || '', userData: userDir() }));
+h('update:state', async () => updater.snapshot());
+h('update:check', async () => updater.check(true));
+h('update:install', async () => { updater.install().catch(() => {}); return updater.snapshot(); });        // la progression arrive par « update:state »
 h('app:fullscreen', async on => { if (win && !win.isDestroyed()) { win.setFullScreen(!!on); return !!on; } return false; });
 h('app:notify', async (title, body) => {
   try { if (Notification && Notification.isSupported && Notification.isSupported()) new Notification({ title: String(title || 'TurboPR PC').slice(0, 80), body: String(body || '').slice(0, 200), silent: false }).show(); } catch (e) { /* ignore */ }
@@ -197,6 +208,7 @@ function start() {
     }
     createWindow();
     lic.sync().catch(() => {});
+    if (app.isPackaged) { setTimeout(() => updater.check(false).catch(() => {}), 15000); const t = setInterval(() => updater.check(false).catch(() => {}), 30 * 60 * 1000); if (t.unref) t.unref(); }      // la verification elle-meme est limitee a 1 fois / 6 h
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
   // Chrome reste ouvert quand on quitte l'appli (le profil et les connexions sont conserves) ; le navigateur integre se ferme avec la fenetre
